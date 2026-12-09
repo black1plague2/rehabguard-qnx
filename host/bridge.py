@@ -33,6 +33,30 @@ sys.path.insert(0, str(HERE))
 import ai  # noqa: E402
 
 
+REASON_TEXT = {
+    "spasm": "spasm detected", "overspeed": "moving too fast", "rom_exceeded": "outside the allowed range",
+    "sensor_fault": "sensor fault", "watchdog": "exercise software went silent", "bad_request": "invalid command",
+    "stale_sample": "sensor data too old", "session_end": "session limit reached", "boot": "not started",
+}
+ENGINE_TEXT = {"red-team": "test", "offline heuristic": "built in rules, Gemini not connected"}
+
+
+def deg(r):
+    return round(r * 57.2958)
+
+
+def plan_text(who, p, ok):
+    what = f"{who} plan {deg(p['min'])}° to {deg(p['max'])}°, assist {round(p['assist'] * 100)}%."
+    return f"Accepted: {what}" if ok else f"Refused: {what} Outside the therapist's limits."
+
+
+def limits_text(who, p, ok):
+    if ok:
+        return f"Accepted: range now up to {deg(p['rom_max'])}°, torque {p['torque']:.2f} Nm. Stricter than before."
+    return (f"Refused: {who} asked for range up to {deg(p['rom_max'])}°, torque {p['torque']:.2f} Nm. "
+            "Limits can only get stricter during a session.")
+
+
 class Hub:
     """Fan-out of status lines and events to SSE clients, plus the session record."""
 
@@ -79,10 +103,10 @@ class Hub:
         prev = self._prev
         if prev is not None:
             if st.get("estop") and not prev.get("estop"):
-                self.event("estop", f"Torque cut: {st.get('estop_reason')}", st)
+                self.event("estop", "Motor stopped: " + REASON_TEXT.get(st.get("estop_reason"), str(st.get("estop_reason"))), st)
             if prev.get("estop") and not st.get("estop"):
-                self.event("resume", "Session started by clinician" if prev.get("estop_reason") == "boot"
-                           else "Exercise resumed after clinician reset", st)
+                self.event("resume", "Therapist started the session" if prev.get("estop_reason") == "boot"
+                           else "Therapist resumed the exercise", st)
             if st.get("plan", {}).get("gen") != prev.get("plan", {}).get("gen"):
                 self.event("plan", "New exercise plan active", st)
         self._prev = st
@@ -187,7 +211,7 @@ class SimSource:
 
     def __init__(self, hub, exe, rx=None):
         self.hub = hub
-        self.label = "HOST SIMULATION (not QNX)"
+        self.label = "Simulation on this PC, not QNX"
         args = [str(exe)] + ([str(rx)] if rx else [])
         self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.lock = threading.Lock()
@@ -333,30 +357,23 @@ def make_handler(hub, src, port):
                 except (KeyError, TypeError, ValueError) as e:
                     return self._json({"ok": 0, "error": f"bad command: {e}"}, 400)
                 rep = src.command(req)
-                labels = {"spasm": "Fault injected: spasm", "freeze": "Fault injected: encoder freeze",
-                          "unfreeze": "Encoder restored", "kill": "Controller process killed",
+                labels = {"spasm": "Test: spasm triggered", "freeze": "Test: sensor frozen",
+                          "unfreeze": "Test: sensor working again", "kill": "Test: exercise software crashed",
                           "new_session": ("New patient session: spasm count and session timer cleared" if rep.get("ok")
-                                          else "New session REFUSED (stop the exercise and let the rest period finish)"),
-                          "reset": "Clinician start/resume " + ("accepted" if rep.get("ok") else
-                                   "REFUSED (" + {"lockout": "rest period after a spasm",
-                                                  "session_over": "session dose used up"}.get(rep.get("code"),
-                                                  "hand not calm or out of range") + ")")}
+                                          else "New session refused: stop the exercise and let the rest period finish")}
+                if req.get("cmd") == "reset" and not rep.get("ok"):
+                    hub.event("reset", "Start refused: " + {"lockout": "rest period still running",
+                              "session_over": "session limit reached"}.get(rep.get("code"), "hand not calm or outside range"))
                 if req.get("cmd") in labels:
                     hub.event(req["cmd"], labels[req["cmd"]])
                 if req.get("cmd") == "plan":
-                    who = "AI" if req.get("source") == "ai" else "Clinician"
-                    ok = rep.get("accepted")
-                    hub.event("plan_" + ("ok" if ok else "rejected"),
-                              f"{who} plan {req['min']:.2f}-{req['max']:.2f} rad, {req['period']} s, assist {req['assist']}: "
-                              + ("accepted by QNX supervisor" if ok else "REJECTED by QNX supervisor (outside clinician limits)"),
-                              extra={"source": who.lower()})
+                    who = "AI" if req.get("source") == "ai" else "Therapist"
+                    hub.event("plan_" + ("ok" if rep.get("accepted") else "rejected"),
+                              plan_text(who, req, rep.get("accepted")), extra={"source": who.lower()})
                 if req.get("cmd") == "limits":
-                    who = "AI" if req.get("source") == "ai" else "Clinician"
-                    ok = rep.get("accepted")
-                    hub.event("plan_" + ("ok" if ok else "rejected"),
-                              f"{who} limits: range to {req['rom_max']:.2f} rad, torque {req['torque']:.2f} Nm: "
-                              + ("accepted (stricter)" if ok else "REJECTED by QNX supervisor (limits may only tighten at run time)"),
-                              extra={"source": who.lower()})
+                    who = "AI" if req.get("source") == "ai" else "Therapist"
+                    hub.event("plan_" + ("ok" if rep.get("accepted") else "rejected"),
+                              limits_text(who, req, rep.get("accepted")), extra={"source": who.lower()})
                 return self._json(rep)
 
             if self.path == "/api/ai-plan":
@@ -368,10 +385,9 @@ def make_handler(hub, src, port):
                     return self._json({"proposal": proposal, "reply": {"accepted": 0, "error": str(e)}})
                 rep = src.command(cmd)
                 ok = rep.get("accepted")
-                hub.event("plan_" + ("ok" if ok else "rejected"),
-                          f"AI proposed {proposal['min']:.2f}-{proposal['max']:.2f} rad, assist {proposal['assist']}: "
-                          + ("accepted by QNX supervisor" if ok else "REJECTED by QNX supervisor (outside clinician limits)"),
-                          extra={"source": "ai", "why": proposal.get("why", ""), "engine": proposal.get("engine")})
+                hub.event("plan_" + ("ok" if ok else "rejected"), plan_text("AI", proposal, ok),
+                          extra={"source": "ai", "why": proposal.get("why", ""),
+                                 "engine": ENGINE_TEXT.get(proposal.get("engine"), proposal.get("engine"))})
                 return self._json({"proposal": proposal, "reply": rep})
 
             if self.path == "/api/ai-limits":
@@ -385,10 +401,9 @@ def make_handler(hub, src, port):
                     return self._json({"proposal": prop, "reply": {"accepted": 0, "error": str(e)}})
                 rep = src.command(cmd)
                 ok = rep.get("accepted")
-                hub.event("plan_" + ("ok" if ok else "rejected"),
-                          f"AI limits from note: range to {prop['rom_max']:.2f} rad, torque {prop['torque']:.2f} Nm: "
-                          + ("accepted (stricter)" if ok else "REJECTED by QNX supervisor (limits may only tighten at run time)"),
-                          extra={"source": "ai", "why": prop.get("why", ""), "engine": prop.get("engine")})
+                hub.event("plan_" + ("ok" if ok else "rejected"), limits_text("AI", prop, ok),
+                          extra={"source": "ai", "why": prop.get("why", ""),
+                                 "engine": ENGINE_TEXT.get(prop.get("engine"), prop.get("engine"))})
                 return self._json({"proposal": prop, "reply": rep})
 
             if self.path == "/api/report":
@@ -430,7 +445,7 @@ def main():
         sys.exit("use --target host:port or --sim")
 
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(hub, src, a.port))
-    print(f"RehabGuard dashboard: http://localhost:{a.port}  ({src.label})")
+    print(f"RehabGuard dashboard: http://localhost:{a.port}  [{src.label}]")
     srv.serve_forever()
 
 

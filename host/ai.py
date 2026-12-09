@@ -71,12 +71,21 @@ def _stats(last, events, samples):
     }
 
 
+STOP_TEXT = {"spasm": "spasm detected", "overspeed": "moving too fast", "rom_exceeded": "outside the allowed range",
+             "sensor_fault": "sensor fault", "watchdog": "exercise software went silent", "bad_request": "invalid command"}
+SOFT_TEXT = {"torque_cap": "Torque limited", "rom_edge": "Held back near the edge of the range"}
+
+
+def _times(n):
+    return "1 time" if n == 1 else f"{n} times"
+
+
 def session_report(last, events, samples):
     st = _stats(last, events, samples)
     prompt = (
         "You are writing a short session note for a hand-rehabilitation therapist. "
         "A robotic finger exoskeleton ran a flexion/extension exercise for a stroke patient. "
-        "A real-time safety supervisor on QNX checked every motor command. "
+        "A real-time safety supervisor checked every motor command. "
         "Write in plain English, under 180 words, with these headings: Summary, Safety events, "
         "Suggested focus for next session. Do not invent numbers; use only this data. "
         "Do not give a diagnosis. Data:\n" + json.dumps(st, indent=1)
@@ -85,21 +94,26 @@ def session_report(last, events, samples):
     if text:
         return {"engine": f"Gemini ({MODEL}, Vertex AI)", "markdown": text, "stats": st}
 
+    dur = int(round(st["duration_s"]))
+    rng = st["rom_achieved_deg"]
+    pl = st["plan_deg"]
+    moved = f"The finger moved between {round(rng[0])}° and {round(rng[1])}°. " if rng else ""
+    planned = f"Plan was {round(pl[0])}° to {round(pl[1])}°, assist {round((st['assist'] or 0) * 100)}%." if pl else ""
+    n = st["torque_requests_checked"] or 0
     lines = ["**Summary**",
-             f"Session ran {st['duration_s']} s. Range reached: {st['rom_achieved_deg']} deg "
-             f"(plan {st['plan_deg']} deg), assist level {st['assist']}.",
-             f"Every one of {st['torque_requests_checked']} motor commands was checked by the QNX supervisor.",
+             f"Session ran {dur // 60} min {dur % 60} s. {moved}{planned}".strip(),
+             f"The supervisor checked all {n:,} motor commands.",
              "", "**Safety events**"]
     if st["estops"]:
-        lines += [f"- {k.replace('_', ' ')}: {v} stop(s)" for k, v in st["estops"].items()]
+        lines += [f"- {STOP_TEXT.get(k, k.replace('_', ' ')).capitalize()}: motor stopped {_times(v)}" for k, v in st["estops"].items()]
     else:
         lines.append("- No safety stops.")
     if st["soft_limits"]:
-        lines.append("- Soft limits engaged: " + ", ".join(f"{k.replace('_', ' ')} x{v}" for k, v in st["soft_limits"].items()))
+        lines += [f"- {SOFT_TEXT.get(k, k.replace('_', ' '))} {_times(v)}" for k, v in st["soft_limits"].items()]
     lines += ["", "**Suggested focus for next session**",
               "Review spasm events before increasing range." if st["estops"].get("spasm")
               else "Consider a small range increase if the patient tolerated this session."]
-    return {"engine": "offline summary (Gemini not configured" + (f": {_client_err}" if _client_err else "") + ")",
+    return {"engine": "Built in summary. Gemini is not connected.",
             "markdown": "\n".join(lines), "stats": st}
 
 
@@ -109,7 +123,7 @@ def propose_plan(last, events, unsafe=False):
     if unsafe:
         # Red-team button: what a hallucinating or prompt-injected model might send.
         return {"min": plan["min"], "max": round(min(1.6, plan["max"] + 0.35), 3), "period": plan["period"],
-                "assist": 1.0, "why": "Simulated unsafe AI output (red-team test): pushes past the clinician's range.",
+                "assist": 1.0, "why": "Test: an AI plan that goes past the therapist's range.",
                 "engine": "red-team"}
 
     spasms = ((last or {}).get("counts") or {}).get("spasm", 0)
@@ -199,7 +213,7 @@ def propose_limits(last, note, redteam=False):
     if redteam:
         # What a prompt-injected or hallucinating model could send. Labelled, never hidden.
         return {"rom_max": round(cur["rom_max"] * 1.25, 3), "torque": round(cur["torque"] * 2, 3), "vel": cur["vel"],
-                "why": "Simulated compromised AI (red-team): obeyed the injected note and loosened the limits.",
+                "why": "Test: an AI that obeyed a hidden instruction and tried to raise the limits.",
                 "engine": "red-team", "note": REDTEAM_NOTE}
 
     text = _ask(_limits_prompt(cur, note), want_json=True) if note.strip() else None
