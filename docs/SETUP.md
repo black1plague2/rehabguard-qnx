@@ -79,3 +79,8 @@ python3 host/bridge.py --sim
 | `src/plant`, `src/supervisor`, `src/controller`, `src/telemetry` | written against the QNX 8.0 APIs and syntax-checked against stub headers; first build on SDP 8.0 pending |
 | `qnx/start.sh` (plain launcher, `RG_SLM=0`) | the supported way to start; uses only `on`, `waitfor`, `slay` |
 | `qnx/slm/rehabguard-slm.xml` | element names to be checked against the SLM reference on the target |
+
+## Prescription and evidence
+- `qnx/deploy.sh` copies `qnx/rx/demo-01.rx` (or `RG_RX=<file>`) to the target as `/data/rehabguard/etc/patient.rx`, owned by root. The supervisor reads it with `-f` before dropping privileges and refuses to start if any line is wrong.
+- The simulator reads the same file: `python host/bridge.py --sim` (or `--rx <file>`).
+- After deploying with `RG_TEST=1`: `sh qnx/evidence.sh root@<target-ip> > docs/evidence/run.txt` captures the raw proof used in the video.

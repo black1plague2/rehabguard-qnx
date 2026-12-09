@@ -90,11 +90,16 @@ function label(r) {
 }
 
 function renderRules(s) {
-  $("rules").innerHTML = RULES.map(([k, name, act]) => {
-    const n = s.counts[k] || 0;
+  // Rules that have fired are listed; the quiet ones are summarised so the card stays short.
+  const row = ([k, name, act], n) => {
     const actTxt = act === "stop" ? "stop motor" : act === "clamp" ? "limit" : "block outward";
     return `<tr class="${act === "stop" ? "" : "soft"} ${n ? "hit" : ""}"><td>${name}</td><td>${actTxt}</td><td>${n}</td></tr>`;
-  }).join("");
+  };
+  const fired = RULES.filter(([k]) => s.counts[k]);
+  const quiet = RULES.length - fired.length;
+  const html = fired.map((r) => row(r, s.counts[r[0]])).join("") +
+    (quiet ? `<tr class="quiet"><td colspan="3">${fired.length ? quiet + " more rules armed, none triggered" : "All " + quiet + " rules armed, none triggered yet"}</td></tr>` : "");
+  if ($("rules").innerHTML !== html) $("rules").innerHTML = html;
 }
 
 function addEvent(e) {

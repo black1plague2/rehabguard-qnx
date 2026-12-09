@@ -27,10 +27,22 @@ static const char *reset_code(int rc)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     rg_plant_t pl; rg_ctrl_t c; rg_safety_state_t S;
-    rg_limits_t L = rg_limits_default();
+    rg_limits_t RX = rg_limits_default();
+    if (argc > 1) {                      /* optional prescription file, same parser as the supervisor */
+        static char buf[4096]; char err[96] = "cannot open";
+        FILE *f = fopen(argv[1], "r");
+        size_t n = f ? fread(buf, 1, sizeof buf - 1, f) : 0;
+        if (f) fclose(f);
+        buf[n] = 0;
+        if (!f || rg_rx_parse(buf, &RX, err, sizeof err) != 0) {
+            fprintf(stderr, "hostsim: prescription %s refused: %s\n", argv[1], err);
+            return 2;
+        }
+    }
+    rg_limits_t L = RX;
     rg_plan_t plan = rg_plan_default();
     unsigned plan_gen = 1;
     rg_plant_init(&pl); rg_ctrl_init(&c); rg_safety_init(&S);   /* boots stopped */
@@ -98,7 +110,7 @@ int main(void)
             printf("{\"event\":\"reset\",\"ok\":%d,\"code\":\"%s\"}\n", rc == RG_RESET_OK, reset_code(rc));
         } else if (strncmp(line, "new_session", 11) == 0) {
             int ok = rg_safety_new_session(&S, t_ns) == 0;     /* refused while running or resting */
-            if (ok) { L = rg_limits_default(); plan = rg_plan_default(); plan_gen++; }
+            if (ok) { L = RX; plan = rg_plan_default(); plan_gen++; }
             printf("{\"event\":\"new_session\",\"ok\":%d}\n", ok);
         } else if (sscanf(line, "spasm %lf %lf", &a, &b) == 2) {
             int ok = isfinite(a) && isfinite(b) && fabs(a) <= 2.0 && b > 0.0 && b <= 5.0;

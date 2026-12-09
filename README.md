@@ -68,6 +68,8 @@ Full hazard table with code and test links: [docs/HAZARDS.md](docs/HAZARDS.md).
 | Timer pulses at 1 kHz (`timer_create` + `SIGEV_PULSE_INIT`), `SCHED_FIFO` priorities | supervisor, controller |
 | SLM (System Launch and Monitor) restart | [qnx/slm/rehabguard-slm.xml](qnx/slm/rehabguard-slm.xml) |
 | Least privilege: the supervisor, controller and telemetry each drop to their own user after start-up; only the supervisor's user can write the drive (the simulated drive itself stays root, as a real driver would) | [src/common/rg_priv.h](src/common/rg_priv.h), [qnx/start.sh](qnx/start.sh) |
+| The therapist's prescription (range, force, speed, rest, session length) is a root-owned file read once at start-up; a typo or an unsafe value refuses the whole file | [qnx/rx/demo-01.rx](qnx/rx/demo-01.rx), [src/common/rx.c](src/common/rx.c) |
+| One script captures the on-target proof (processes, users, refusals, restarts, system log) | [qnx/evidence.sh](qnx/evidence.sh) |
 | Build with `qcc` for QNX 8.0 x86_64 | [Makefile](Makefile) |
 
 ## Try it

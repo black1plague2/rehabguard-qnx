@@ -185,10 +185,11 @@ class TargetSource:
 class SimSource:
     """Runs tools/hostsim (same C safety code, no QNX) in lockstep, paced in real time."""
 
-    def __init__(self, hub, exe):
+    def __init__(self, hub, exe, rx=None):
         self.hub = hub
         self.label = "HOST SIMULATION (not QNX)"
-        self.p = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        args = [str(exe)] + ([str(rx)] if rx else [])
+        self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.lock = threading.Lock()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -407,6 +408,7 @@ def main():
     ap.add_argument("--ssh", help="user@ip of the QNX target, used only to kill the controller in demos")
     ap.add_argument("--sim", action="store_true", help="use the host simulator instead of a QNX target")
     ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--rx", default=str(ROOT / "qnx" / "rx" / "demo-01.rx"), help="prescription file for the simulator")
     ap.add_argument("--token-file", default=os.environ.get("RG_TOKEN_FILE", str(Path.home() / ".config" / "rehabguard" / "token")),
                     help="shared secret for rg-telemetry -K (qnx/deploy.sh creates it)")
     a = ap.parse_args()
@@ -416,7 +418,7 @@ def main():
         exe = ROOT / "build" / "host" / ("hostsim.exe" if os.name == "nt" else "hostsim")
         if not exe.exists():
             sys.exit(f"build the simulator first: gcc -std=c99 -O2 -o {exe} tools/hostsim.c src/common/*.c -lm")
-        src = SimSource(hub, exe)
+        src = SimSource(hub, exe, a.rx if Path(a.rx).is_file() else None)
     elif a.target:
         host, port = a.target.rsplit(":", 1)
         tf = Path(a.token_file)

@@ -80,6 +80,7 @@ canvas { width: 100%; height: auto; display: block; }
 .rules td:last-child, .rules th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .rules tr.hit td { color: var(--stop); font-weight: 600; }
 .rules tr.soft.hit td { color: var(--warn); }
+.rules tr.quiet td { color: var(--muted); text-align: left; }
 .limits { font-size: 12px; color: var(--muted); margin: 10px 0 0; line-height: 1.5; }
 
 .controls h3 { font-size: 13px; margin: 18px 0 8px; }

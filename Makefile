@@ -8,7 +8,7 @@ CC      := qcc
 CFLAGS  := -Vgcc_nto$(ARCH) -std=gnu11 -O2 -Wall -Wextra -D_QNX_SOURCE
 LDLIBS  := -lm
 OUT     := build/$(ARCH)
-COMMON  := src/common/safety.c src/common/model.c
+COMMON  := src/common/safety.c src/common/model.c src/common/rx.c
 HDRS    := $(wildcard src/common/*.h)
 
 BINS := $(OUT)/rg-plant $(OUT)/rg-supervisor $(OUT)/rg-controller $(OUT)/rg-telemetry $(OUT)/rg-rogue
@@ -33,7 +33,9 @@ $(OUT)/rg-telemetry: src/telemetry/rg_telemetry.c $(COMMON) $(HDRS) | $(OUT)
 $(OUT)/rg-rogue: tools/rg_rogue.c $(HDRS) | $(OUT)
 	$(CC) $(CFLAGS) -o $@ tools/rg_rogue.c
 
-test-qnx: $(OUT)/rg-tests $(OUT)/rg-dose-tests
+test-qnx: $(OUT)/rg-tests $(OUT)/rg-dose-tests $(OUT)/rg-rx-tests
+$(OUT)/rg-rx-tests: tests/test_rx.c $(COMMON) $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ tests/test_rx.c $(COMMON) $(LDLIBS)
 $(OUT)/rg-tests: tests/test_safety.c $(COMMON) $(HDRS) | $(OUT)
 	$(CC) $(CFLAGS) -o $@ tests/test_safety.c $(COMMON) $(LDLIBS)
 $(OUT)/rg-dose-tests: tests/test_dose.c $(COMMON) $(HDRS) | $(OUT)
@@ -44,8 +46,11 @@ test-host:
 	mkdir -p build/host
 	$(HOSTCC) -std=c99 -O2 -Wall -Wextra -o build/host/rg-tests tests/test_safety.c $(COMMON) -lm
 	$(HOSTCC) -std=c99 -O2 -Wall -Wextra -o build/host/rg-dose-tests tests/test_dose.c $(COMMON) -lm
+	$(HOSTCC) -std=c99 -O2 -Wall -Wextra -o build/host/rg-rx-tests tests/test_rx.c $(COMMON) -lm
 	./build/host/rg-tests
 	./build/host/rg-dose-tests
+	./build/host/rg-rx-tests
+	python -m unittest tests/test_ai.py
 
 clean:
 	rm -rf build

@@ -323,7 +323,8 @@ int main(int argc, char **argv)
     long prio = 60, tick_us = 1000, run_uid = -1, v;
     int opt;
     rx = rg_limits_default();
-    while ((opt = getopt(argc, argv, "p:t:w:s:c:m:U:T")) != -1) {
+    const char *rx_path = NULL;
+    while ((opt = getopt(argc, argv, "p:t:w:s:c:m:U:Tf:")) != -1) {
         switch (opt) {
         case 'p': if (parse_long(optarg, 1, 254, &prio)) goto usage; break;
         case 't': if (parse_long(optarg, 200, 20000, &tick_us)) goto usage; break;
@@ -333,7 +334,23 @@ int main(int argc, char **argv)
         case 'm': if (parse_long(optarg, 0, 1000000, &v)) goto usage; cmd_uid = (int)v; break;
         case 'U': if (parse_long(optarg, 1, 1000000, &run_uid)) goto usage; break;
         case 'T': test_mode = 1; break;
+        case 'f': rx_path = optarg; break;
         default:  goto usage;
+        }
+    }
+    if (rx_path) {
+        /* the therapist's prescription; read as root before privileges are dropped */
+        char buf[4096], err[96];
+        FILE *f = fopen(rx_path, "r");
+        if (!f) { fprintf(stderr, "rg-supervisor: cannot open prescription %s: %s\n", rx_path, strerror(errno)); return 2; }
+        size_t n = fread(buf, 1, sizeof buf - 1, f);
+        int too_big = (n == sizeof buf - 1) && fgetc(f) != EOF;
+        fclose(f);
+        buf[n] = 0;
+        if (too_big) { fprintf(stderr, "rg-supervisor: prescription %s is too large\n", rx_path); return 2; }
+        if (rg_rx_parse(buf, &rx, err, sizeof err) != 0) {
+            fprintf(stderr, "rg-supervisor: prescription %s refused: %s\n", rx_path, err);
+            return 2;
         }
     }
     if (rg_limits_valid(&rx) != 0 || (long)rx.watchdog_us < 2 * tick_us) {
@@ -430,6 +447,6 @@ int main(int argc, char **argv)
 
 usage:
     fprintf(stderr, "usage: rg-supervisor [-p prio] [-t tick_us] [-w watchdog_us] [-s stale_us] "
-                    "[-c controller_uid] [-m command_uid] [-U run_uid] [-T]\n");
+                    "[-c controller_uid] [-m command_uid] [-U run_uid] [-T] [-f prescription_file]\n");
     return 2;
 }

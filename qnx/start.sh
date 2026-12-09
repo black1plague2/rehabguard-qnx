@@ -18,13 +18,14 @@ WD=${RG_WATCHDOG_US:-5000}
 CTRL=${RG_CTRL_US:-1000}
 TEST=""; [ "${RG_TEST:-0}" = "1" ] && TEST="-T"
 PEER=""; [ -n "$RG_PEER" ] && PEER="-a $RG_PEER"
+RX=""; [ -f $D/etc/patient.rx ] && RX="-f $D/etc/patient.rx"   # therapist's prescription (root-owned)
 KEY=""; [ -f $D/etc/token ] && KEY="-K $D/etc/token"   # dashboard shared secret (made by deploy.sh)
 
 slay -f rg-telemetry rg-controller rg-supervisor rg-plant 2>/dev/null
 
 if [ "${RG_SLM:-1}" = "1" ] && command -v slm >/dev/null 2>&1; then
     echo "starting under SLM (watchdog ${WD} us${TEST:+, TEST MODE})"
-    sed -e "s/@WD@/$WD/" -e "s/@TEST@/$TEST/" -e "s/@PEER@/$PEER/" -e "s|@KEY@|$KEY|" \
+    sed -e "s/@WD@/$WD/" -e "s/@TEST@/$TEST/" -e "s/@PEER@/$PEER/" -e "s|@KEY@|$KEY|" -e "s|@RX@|$RX|" \
         $D/etc/rehabguard-slm.xml > /tmp/rehabguard-slm.xml
     slm -V /tmp/rehabguard-slm.xml &
 else
@@ -33,7 +34,7 @@ else
     waitfor /dev/rehab/joint0 5
     # If the supervisor itself dies, the plant drops torque to zero within 20 ms on its own;
     # the restarted supervisor comes back with the motor latched off until the therapist starts it.
-    ( while true; do on -p 60 $D/bin/rg-supervisor -p 60 -w $WD -U $SUP_UID -c $CTL_UID -m $TEL_UID $TEST
+    ( while true; do on -p 60 $D/bin/rg-supervisor -p 60 -w $WD -U $SUP_UID -c $CTL_UID -m $TEL_UID $TEST $RX
               echo "rg-supervisor exited, restarting latched"; sleep 1; done ) &
     waitfor /dev/name/local/rehabguard_supervisor 5
     ( while true; do on -p 50 $D/bin/rg-controller -p 50 -t $CTRL -U $CTL_UID; echo "rg-controller exited, restarting"; sleep 1; done ) &

@@ -7,6 +7,7 @@
 #ifndef RG_SAFETY_H
 #define RG_SAFETY_H
 
+#include <stddef.h>
 #include "rg_types.h"
 
 typedef struct {
@@ -67,6 +68,13 @@ rg_limits_t rg_limits_default(void);
 
 /* Returns 0 if limits are self-consistent and inside absolute device bounds. */
 int rg_limits_valid(const rg_limits_t *l);
+
+/* Read a therapist's prescription file ("key = value" lines, '#' comments; degrees, minutes).
+ * Keys: patient, rom_min_deg, rom_max_deg, torque_nm, vel_deg_s, spasm_nm, rest_s, derate_deg,
+ * max_spasms, session_min. Keys left out keep the value already in *l. Unknown keys, bad numbers
+ * or a result that fails rg_limits_valid() refuse the whole file: returns -1, leaves *l unchanged
+ * and writes the reason to err. */
+int rg_rx_parse(const char *text, rg_limits_t *l, char *err, size_t errlen);
 
 /* Returns 0 if the plan stays inside the clinician limits. */
 int rg_plan_valid(const rg_plan_t *p, const rg_limits_t *l);
