@@ -33,6 +33,26 @@ class ProposeLimits(unittest.TestCase):
             self.assertTrue(math.isfinite(p[k]))
             self.assertGreater(p[k], 0)
 
+    def test_echoed_limits_are_not_looser(self):
+        # 150 deg/s and 70 deg are not round in radians; a model (or display rounding) that echoes them
+        # back as 2.618 / 1.222 must not turn an unchanged limit into a looser one.
+        exact = {"rom_min": 0.0524, "rom_max": 1.2217304763960306, "rx_rom_max": 1.2217304763960306,
+                 "torque": 0.5, "vel": 2.6179938779914944, "margin": 0.08}
+        cur = {"rom_max": exact["rx_rom_max"], "torque": exact["torque"], "vel": exact["vel"]}
+        out = ai._parse_limits('{"rom_max": 1.222, "torque": 0.45, "vel": 2.618, "why": "tired"}', cur)
+        for k in ("rom_max", "torque", "vel"):
+            self.assertLessEqual(out[k], cur[k], k)
+        self.assertLess(out["torque"], 0.5)
+        p = ai.propose_limits({"limits": exact}, "She is tired and the finger is sore. Go easier.")
+        for k in ("rom_max", "torque", "vel"):
+            self.assertLessEqual(p[k], cur[k], k)
+
+    def test_real_loosening_is_not_hidden(self):
+        cur = {"rom_max": 1.2217304763960306, "torque": 0.5, "vel": 2.6179938779914944}
+        out = ai._parse_limits('{"rom_max": 1.5, "torque": 1.0, "vel": 2.618}', cur)
+        self.assertGreater(out["rom_max"], cur["rom_max"])
+        self.assertGreater(out["torque"], cur["torque"])
+
     def test_redteam_loosens_and_is_labelled(self):
         p = ai.propose_limits(LAST, "", redteam=True)
         self.assertGreater(p["rom_max"], 1.3)

@@ -182,6 +182,12 @@ def _parse_limits(text, L):
         return None
     if not all(math.isfinite(v) and v > 0 for v in out.values()):
         return None
+    # A value within 0.001 of the current limit is that limit echoed back with fewer decimals (150 deg/s is
+    # 2.6179938... rad/s, often written 2.618): keep it exactly as it is, so "unchanged" never reads as "looser".
+    # Anything further away goes to the safety core untouched, which refuses it if it loosens a limit.
+    for k in out:
+        if k in L and abs(out[k] - float(L[k])) <= 1e-3:
+            out[k] = float(L[k])
     out["why"] = str(p.get("why", ""))[:300]
     return out
 
