@@ -1,0 +1,66 @@
+# Build and run on QNX 8.0
+
+| | |
+|---|---|
+| QNX version | QNX SDP 8.0 (free non-commercial licence, "QNX Everywhere") |
+| Target | QNX 8.0 x86_64 in QEMU (official quick start image). Raspberry Pi 5 also works with `ARCH=aarch64le`. |
+| Toolchain | `qcc -Vgcc_ntox86_64` (GCC-based, from SDP 8.0) |
+| Host | Ubuntu 24.04 (native or WSL2 on Windows 11). Python 3.10+ for the dashboard. |
+
+## 1. Get QNX SDP 8.0 (once)
+
+1. Create a myQNX account and get the free licence: https://qnx.com/getqnx (the key can take up to an hour to appear).
+2. On Windows, install WSL2 Ubuntu 24.04 (`wsl --install -d Ubuntu-24.04`). Inside it, check `ls /dev/kvm` (QEMU is much faster with KVM).
+3. Install QNX Software Center for Linux, then SDP 8.0 and the QEMU quick start image `com.qnx.qnx800.quickstart.qemu`. QNX's own guide: https://qnx.software/en/blog/2026/using-qnx-sdp-with-wsl2-on-windows
+4. `source ~/qnx800/qnxsdp-env.sh` in every new shell. `qcc` should print `cc: no files to process`.
+
+## 2. Start the QEMU target
+
+```sh
+sudo apt install -y qemu-system-x86 bridge-utils net-tools
+cd ~/qnx800/images/qemu && ./unpack_qemu_image.sh && cd qemu
+mkqnximage --run=-h          # headless
+mkqnximage --getip           # prints the target IP
+```
+
+## 3. Build and test
+
+```sh
+git clone <this repo> && cd rehabguard
+make                          # build/x86_64/rg-plant, rg-supervisor, rg-controller, rg-telemetry
+make test-host                # safety rules + closed-loop tests on the host (27 checks)
+make test-qnx                 # same tests built for QNX; run build/x86_64/rg-tests on the target
+```
+
+## 4. Deploy and run
+
+```sh
+qnx/deploy.sh <target-ip>     # copies binaries to /data/rehabguard and starts them (SLM if present)
+ssh root@<target-ip> cat /dev/rehab/joint0     # read the joint through the resource manager
+```
+
+## 5. Dashboard
+
+```sh
+python3 host/bridge.py --target <target-ip>:7070 --ssh root@<target-ip>
+# open http://localhost:8080
+```
+
+Optional Gemini (host only): `pip install google-genai`, `gcloud auth application-default login`, `export GOOGLE_CLOUD_PROJECT=<your project>`. Without it the dashboard uses a built-in offline summary.
+
+## No QNX yet? Host simulation
+
+The same safety and model code runs on a normal PC so you can try the dashboard. It is clearly labelled "HOST SIMULATION (not QNX)" and has no real-time behaviour.
+
+```sh
+gcc -std=c99 -O2 -o build/host/hostsim tools/hostsim.c src/common/safety.c src/common/model.c -lm
+python3 host/bridge.py --sim
+```
+
+## Status of the QNX-specific files
+
+| File | Status |
+|---|---|
+| `src/plant`, `src/supervisor`, `src/controller`, `src/telemetry` | written against the QNX 8.0 APIs; first build on SDP 8.0 pending (see CHANGELOG) |
+| `qnx/slm/rehabguard-slm.xml` | element names to be checked against the SLM reference on the target |
+| `qnx/secpol/rehabguard.secpol` | to be checked with `secpolcompile`; QNX 8.0 uses `secpol_resmgr_attach` for resource managers |
