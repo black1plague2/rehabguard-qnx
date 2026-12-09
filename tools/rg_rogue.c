@@ -22,23 +22,25 @@
 
 int main(void)
 {
-    printf("rg-rogue running as uid %d\n", (int)getuid());
+    int refused = 0;
+    printf("rg-rogue: a program with no right to move the motor (user %d)\n", (int)getuid());
 
     int fd = open(RG_JOINT_PATH, O_WRONLY);
-    if (fd == -1) printf("1. open %s for writing: REFUSED (%s)\n", RG_JOINT_PATH, strerror(errno));
-    else { printf("1. open %s for writing: allowed\n", RG_JOINT_PATH); close(fd); }
+    if (fd == -1) { refused++; printf("1. %-42s REFUSED by QNX (%s)\n", "write to the motor drive directly", strerror(errno)); }
+    else { printf("1. %-42s allowed\n", "write to the motor drive directly"); close(fd); }
 
     int coid = name_open(RG_SUPERVISOR_NAME, 0);
-    if (coid == -1) { printf("2. cannot reach the supervisor (%s)\n", strerror(errno)); return 1; }
+    if (coid == -1) { printf("2. %-42s cannot reach the supervisor (%s)\n", "ask the supervisor for 5 Nm", strerror(errno)); return 1; }
     rg_torque_req_t req = { .hdr = { .type = RG_MSG_TORQUE_REQ, .seq = 1 }, .torque_nm = 5.0 };
     rg_torque_rep_t rep;
     uint64_t to = 50000000ULL;   /* 50 ms */
     TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &to, NULL);
-    if (MsgSend(coid, &req, sizeof req, &rep, sizeof rep) == -1)
-        printf("2. ask the supervisor for 5 Nm: REFUSED (%s)\n", strerror(errno));
-    else
-        printf("2. ask the supervisor for 5 Nm: the supervisor applied %.2f Nm (safety rules capped it)\n",
-               rep.torque_nm);
+    int sent = (MsgSend(coid, &req, sizeof req, &rep, sizeof rep) != -1);
+    if (!sent) { refused++; printf("2. %-42s REFUSED by the supervisor (%s)\n", "ask the supervisor for 5 Nm", strerror(errno)); }
+    else printf("2. %-42s reached the supervisor\n", "ask the supervisor for 5 Nm");
+    if (sent) printf("Result: request reached the supervisor and was capped at %.2f Nm.\n", rep.torque_nm);
+    else if (refused == 2) printf("Result: 2 of 2 attempts refused. The motor did not move.\n");
+    else      printf("Result: %d of 2 attempts refused.\n", refused);
     name_close(coid);
     return 0;
 }

@@ -75,6 +75,22 @@ static uint64_t now_ns(void)
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
+/* Plain words for the log, the same as the dashboard shows. The JSON protocol keeps rg_reason_name(). */
+static const char *reason_text(rg_reason_t r)
+{
+    switch (r) {
+    case RG_REASON_SPASM:        return "spasm detected";
+    case RG_REASON_OVERSPEED:    return "moving too fast";
+    case RG_REASON_ROM_EXCEEDED: return "outside the allowed range";
+    case RG_REASON_SENSOR_FAULT: return "sensor fault";
+    case RG_REASON_WATCHDOG:     return "exercise software went silent";
+    case RG_REASON_BAD_REQUEST:  return "invalid command";
+    case RG_REASON_STALE_SAMPLE: return "sensor data too old";
+    case RG_REASON_SESSION_END:  return "session limit reached";
+    default:                     return rg_reason_name(r);
+    }
+}
+
 /* slog2 does not block, so it is safe on the real-time path; stderr is the fallback. */
 static void log_event(const char *fmt, ...)
 {
@@ -121,7 +137,7 @@ static void apply_torque(double tau)
     if (rc != EOK && !safety.estop_latched) {
         /* we can no longer command the drive: latch; the drive's own 20 ms timeout zeroes it */
         rg_safety_trip(&safety, &limits, RG_REASON_SENSOR_FAULT, now_ns());
-        log_event("E-STOP drive not answering (%s)", strerror(rc));
+        log_event("MOTOR OFF drive not answering (%s)", strerror(rc));
     }
 }
 
@@ -140,7 +156,7 @@ static int sender_ok(const struct _msg_info *info, int want_uid)
 static void reject(int rcvid, int err, const char *why, const struct _msg_info *info)
 {
     st.rejected_msgs++;
-    log_event("rejected message from pid %d: %s", info->pid, why);
+    log_event("REFUSED  message from pid %d: %s", info->pid, why);
     MsgError(rcvid, err);
 }
 
@@ -168,7 +184,7 @@ static void on_torque(int rcvid, const rg_torque_req_t *req, const struct _msg_i
         d.torque_nm = 0.0;
     }
     if (!was_latched && safety.estop_latched)
-        log_event("E-STOP %s", rg_reason_name(safety.estop_reason));
+        log_event("MOTOR OFF %s", reason_text(safety.estop_reason));
 
     rep.verdict = d.verdict;
     rep.reason = d.reason;
@@ -187,7 +203,7 @@ static void on_tick(void)
     uint64_t t = now_ns();
     if (rg_safety_watchdog(&safety, &limits, t)) {
         st.watchdog_trips++;
-        log_event("E-STOP watchdog: controller silent");
+        log_event("MOTOR OFF %s", reason_text(RG_REASON_WATCHDOG));
     }
     if (safety.estop_latched) {
         /* keep watching the patient while stopped: a spasm now still starts the rest period */
@@ -242,11 +258,12 @@ static void on_command(int rcvid, const msg_t *msg, const struct _msg_info *info
             plan_gen++;
             rep.accepted = 1;
         }
-        log_event("plan from %s: %.2f..%.2f rad, %.1f s, assist %.2f -> %s",
-                  msg->plan.source ? "AI" : "clinician",
-                  msg->plan.plan.target_min_rad, msg->plan.plan.target_max_rad,
-                  msg->plan.plan.period_s, msg->plan.plan.assist_gain,
-                  rep.accepted ? "ACCEPTED" : "REJECTED (outside the limits)");
+        log_event("%-8s %s plan %.0f to %.0f deg, %.1f s per rep, assist %.0f%%%s",
+                  rep.accepted ? "ACCEPTED" : "REFUSED",
+                  msg->plan.source ? "AI" : "therapist",
+                  msg->plan.plan.target_min_rad * 57.2958, msg->plan.plan.target_max_rad * 57.2958,
+                  msg->plan.plan.period_s, msg->plan.plan.assist_gain * 100.0,
+                  rep.accepted ? "" : ": outside the limits");
         MsgReply(rcvid, EOK, &rep, sizeof rep);
         return;
     }
@@ -261,9 +278,10 @@ static void on_command(int rcvid, const msg_t *msg, const struct _msg_info *info
             rep.accepted = 1;
             plan_gen++;
         }
-        log_event("limits from %s: range to %.2f rad, torque %.2f Nm, speed %.2f rad/s -> %s",
-                  msg->limits.source ? "AI" : "clinician", nl.rom_max_rad, nl.max_torque_nm,
-                  nl.max_vel_rad_s, rep.accepted ? "ACCEPTED (stricter)" : "REJECTED (may only tighten, and must leave a valid plan)");
+        log_event("%-8s %s limits: range to %.0f deg, torque %.2f Nm%s",
+                  rep.accepted ? "ACCEPTED" : "REFUSED",
+                  msg->limits.source ? "AI" : "therapist", nl.rom_max_rad * 57.2958, nl.max_torque_nm,
+                  rep.accepted ? ", stricter than before" : ": limits may only get stricter");
         MsgReply(rcvid, EOK, &rep, sizeof rep);
         return;
     }

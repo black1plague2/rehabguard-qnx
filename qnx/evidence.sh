@@ -15,6 +15,7 @@ echo; echo "== 1. This is QNX 8.0 =="
 run uname -a
 
 echo; echo "== 2. Four processes, three users, fixed priorities =="
+echo "pid tid name priority user"
 run "pidin -F '%a %b %N %p %U' | grep -E 'rg-|name' "
 
 echo; echo "== 3. The motor drive belongs to the supervisor's user =="
@@ -23,18 +24,24 @@ run ls -l $D/etc/patient.rx
 run cat $D/etc/patient.rx
 
 echo; echo "== 4. A rogue program is refused by QNX =="
+echo "as the dashboard's user (1103):"
 run on -u 1103 $D/bin/rg-rogue
+echo "as an unknown user (4242):"
 run on -u 4242 $D/bin/rg-rogue
 
-echo; echo "== 5. Kill the exercise software: motor off, restarted =="
+echo; echo "== 5. Kill the exercise software =="
 run slay -f rg-controller
 sleep 3
 run "pidin -F '%a %N' | grep rg-controller"
+run "slog2info -b rehabguard | grep 'MOTOR OFF' | tail -1"
 
-echo; echo "== 6. Kill the safety supervisor itself: drive goes limp, supervisor returns latched =="
+echo; echo "== 6. Kill the safety supervisor itself =="
 run slay -f rg-supervisor
 sleep 3
 run "pidin -F '%a %N' | grep rg-supervisor"
 
 echo; echo "== 7. Supervisor log (slog2) =="
 run "slog2info -b rehabguard | tail -40"
+
+echo; echo "== 8. Supervisor decisions =="
+run "slog2info -b rehabguard | grep -E 'MOTOR OFF|REFUSED|ACCEPTED|ready' | tail -12"

@@ -84,7 +84,7 @@ int main(int argc, char **argv)
         if (MsgSend(sup, &probe, sizeof probe, &s0, sizeof s0) == 0)
             sample_init = s0.sample;
     }
-    fprintf(stderr, "rg-controller: connected to supervisor, %ld us loop at prio %d\n", period_us, prio);
+    fprintf(stderr, "rg-controller: connected to the supervisor\n");
 
     rg_ctrl_t ctrl;
     rg_ctrl_init(&ctrl);
