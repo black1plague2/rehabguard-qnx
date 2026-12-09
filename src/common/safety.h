@@ -2,7 +2,7 @@
  * RehabGuard - safety rules.
  * Pure functions: given the latest sample, the request and the limits,
  * decide what torque may reach the motor. No I/O, no allocation, bounded time,
- * so it is easy to test and easy to reason about (IEC 62304 class C style).
+ * so it is easy to test and easy to reason about.
  */
 #ifndef RG_SAFETY_H
 #define RG_SAFETY_H
@@ -23,6 +23,7 @@ typedef struct {
     double      last_torque_nm;
     uint64_t    last_check_ns;
     rg_reason_t last_reason;
+    uint64_t    last_seen_ns[RG_REASON_COUNT];   /* for event counting with a quiet time */
 } rg_safety_state_t;
 
 /* rg_safety_reset() results */

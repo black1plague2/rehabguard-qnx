@@ -10,8 +10,11 @@ const RULES = [
   ["sensor_fault", "Encoder fault", "stop"],
   ["watchdog", "Controller silent > 5 ms", "stop"],
   ["bad_request", "Invalid command", "stop"],
+  ["stale_sample", "Sensor data too old", "stop"],
+  ["session_end", "Session dose used up", "stop"],
   ["torque_cap", "Torque above cap", "clamp"],
   ["rom_edge", "Pushing into range edge", "soft"],
+  ["slew", "Torque changing too fast", "clamp"],
 ];
 
 let st = null;
@@ -47,7 +50,10 @@ function onStatus(s) {
   hist.push({ t: s.t, angle: s.angle, torque: s.torque, estop: s.estop, min: s.plan.min, max: s.plan.max });
   while (hist.length && hist[hist.length - 1].t - hist[0].t > HIST_MS) hist.shift();
 
-  if (s.estop) setState("stop", "STOPPED · " + label(s.estop_reason) + " · motor off");
+  const D = s.dose || {};
+  if (s.estop && s.estop_reason === "boot") setState("idle", "Ready · motor off until the clinician starts the session");
+  else if (s.estop) setState("stop", "STOPPED · " + label(s.estop_reason) + " · motor off" +
+    (D.lockout_s > 0 ? ` · rest ${Math.ceil(D.lockout_s)} s` : "") + (D.session_over ? " · session over" : ""));
   else if (s.controller === "restarting") setState("stop", "Controller restarting");
   else setState("run", "Exercising · " + (s.verdict === "pass" ? "all checks passing" : label(s.reason)));
 
@@ -56,11 +62,16 @@ function onStatus(s) {
   $("r-pat").textContent = s.patient.toFixed(2) + " Nm";
   $("r-tq").textContent = s.torque.toFixed(2) + " Nm";
   $("s-req").textContent = s.requests.toLocaleString();
-  $("s-jit").textContent = s.tick_jitter_max_us != null ? s.tick_jitter_max_us + " µs" : "n/a in sim";
+  $("s-dose").textContent = D.max_spasms != null ? `${D.spasms} / ${D.max_spasms}` : "–";
+  $("s-time").textContent = D.session_max_s != null ? `${mmss(D.session_s)} / ${mmss(D.session_max_s)}` : "–";
+  $("b-reset").textContent = s.estop_reason === "boot" || !s.estop ? "Start session" : "Resume";
+  $("b-reset").disabled = !s.estop || D.session_over || D.lockout_s > 0;
+  $("b-new").hidden = !D.session_over;
 
   const L = s.limits;
   $("limits").textContent =
-    `Clinician limits: range ${(L.rom_min * DEG).toFixed(0)}–${(L.rom_max * DEG).toFixed(0)}°, ` +
+    `Limits in force: range ${(L.rom_min * DEG).toFixed(0)}–${(L.rom_max * DEG).toFixed(0)}°` +
+    (L.rx_rom_max != null && L.rx_rom_max - L.rom_max > 0.001 ? ` (prescribed ${(L.rx_rom_max * DEG).toFixed(0)}°, reduced after spasms)` : "") + ", " +
     `torque ≤ ${L.torque} Nm, speed ≤ ${(L.vel * DEG).toFixed(0)}°/s, spasm > ${L.spasm} Nm. ` +
     `Current plan: ${(s.plan.min * DEG).toFixed(0)}–${(s.plan.max * DEG).toFixed(0)}°, ${s.plan.period} s per rep, assist ${Math.round(s.plan.assist * 100)}%.`;
   renderRules(s);
@@ -68,14 +79,15 @@ function onStatus(s) {
 
 function label(r) {
   const m = { spasm: "spasm detected", overspeed: "overspeed", rom_exceeded: "out of range", sensor_fault: "encoder fault",
-    watchdog: "controller went silent", bad_request: "invalid command", torque_cap: "torque capped", rom_edge: "range edge", none: "" };
+    watchdog: "controller went silent", bad_request: "invalid command", torque_cap: "torque capped", rom_edge: "range edge",
+    boot: "not started", stale_sample: "sensor data too old", session_end: "session dose used up", slew: "torque rate limited", none: "" };
   return m[r] ?? r;
 }
 
 function renderRules(s) {
   $("rules").innerHTML = RULES.map(([k, name, act]) => {
     const n = s.counts[k] || 0;
-    const actTxt = act === "stop" ? "stop motor" : act === "clamp" ? "clamp" : "block outward";
+    const actTxt = act === "stop" ? "stop motor" : act === "clamp" ? "limit" : "block outward";
     return `<tr class="${act === "stop" ? "" : "soft"} ${n ? "hit" : ""}"><td>${name}</td><td>${actTxt}</td><td>${n}</td></tr>`;
   }).join("");
 }
@@ -178,12 +190,24 @@ function bind(id, fn) {
     try { await fn(); } finally { $(id).disabled = false; }
   });
 }
+const RESET_TEXT = {
+  ok: "Accepted. Exercise starts smoothly from the current position.",
+  unsafe: "Refused: wait until the hand is calm and inside its range.",
+  lockout: "Refused: rest period after a spasm is still running.",
+  session_over: "Refused: this session's dose is used up. Start a new patient session.",
+};
 bind("b-reset", async () => {
   const r = await post("/api/cmd", { cmd: "reset" });
   $("reset-note").className = "note" + (r.ok ? "" : " bad");
-  $("reset-note").textContent = r.ok ? "Reset accepted. Exercise restarts smoothly from the current position."
-    : "Reset refused: wait until the hand is calm and inside its range.";
+  $("reset-note").textContent = RESET_TEXT[r.code] || (r.ok ? RESET_TEXT.ok : RESET_TEXT.unsafe);
 });
+bind("b-new", () => post("/api/cmd", { cmd: "new_session" }));
+function limitsCmd(scale) {
+  const L = st.limits;
+  return { cmd: "limits", source: "ai", rom_max: L.rx_rom_max * scale, torque: L.torque * scale, vel: L.vel };
+}
+bind("b-gentle", () => st && post("/api/cmd", limitsCmd(0.9)));
+bind("b-loosen", () => st && post("/api/cmd", limitsCmd(1.25)));
 bind("b-spasm", () => post("/api/cmd", { cmd: "spasm", nm: 0.9, s: 0.5 }));
 bind("b-freeze", () => post("/api/cmd", { cmd: "freeze" }));
 bind("b-unfreeze", () => post("/api/cmd", { cmd: "unfreeze" }));
@@ -198,6 +222,11 @@ bind("b-report", async () => {
   $("report").innerHTML = mdToHtml(r.markdown);
   $("report-card").scrollIntoView({ behavior: "smooth" });
 });
+
+function mmss(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
 
 function mdToHtml(md) {
   return escapeHtml(md)

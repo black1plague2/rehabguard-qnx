@@ -37,6 +37,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .state { font-weight: 700; font-size: 15px; padding: 8px 16px; border-radius: 8px; min-width: 260px; text-align: center; }
 .state.run { background: var(--ok-soft); color: var(--ok); }
 .state.stop { background: var(--stop); color: #fff; }
+.state.idle { background: var(--plan); color: var(--ink); }
 .state.down { background: var(--line); color: var(--muted); }
 
 .grid {

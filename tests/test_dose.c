@@ -63,7 +63,8 @@ int main(void)
     {
         rg_plan_t p = { 0.25, 1.15, 4.0, 0.7 };
         rg_limits_t E2 = rg_limits_effective(&S, &L);
-        CHECK(rg_plan_fit(&p, &E2) == 1 && p.target_max_rad <= E2.rom_max_rad - E2.rom_margin_rad + 1e-9, "plan shrunk into derated range");
+        CHECK(rg_plan_fit(&p, &E2) == 1 && p.target_max_rad <= E2.rom_max_rad - 1.5 * E2.rom_margin_rad + 1e-9,
+              "plan shrunk into derated range, with headroom before the soft zone");
         CHECK(rg_plan_valid(&p, &E2) == 0, "shrunk plan is valid");
     }
 
@@ -118,6 +119,21 @@ int main(void)
     rg_safety_reset(&S, &L, &s, MS(1));
     for (int i = 2; i < 500; i++) { s.t_ns = MS(i); rg_safety_check(&S, &L, &s, 5.0, MS(i)); }
     CHECK(S.counts[RG_REASON_TORQUE_CAP] == 1, "a held torque cap is one event, not one per cycle");
+
+    /* --- a rule that flickers on and off counts once (100 ms quiet time) --- */
+    rg_safety_init(&S);
+    s = calm(0.6, MS(1));
+    rg_safety_reset(&S, &L, &s, MS(1));
+    for (int i = 2; i < 80; i++) { s.t_ns = MS(i); rg_safety_check(&S, &L, &s, (i % 2) ? 5.0 : 0.0, MS(i)); }
+    CHECK(S.counts[RG_REASON_TORQUE_CAP] == 1, "a flickering clamp is one event");
+    for (int i = 300; i < 302; i++) { s.t_ns = MS(i); rg_safety_check(&S, &L, &s, 5.0, MS(i)); }
+    CHECK(S.counts[RG_REASON_TORQUE_CAP] == 2, "it counts again after a quiet period");
+
+    /* --- plans must leave headroom before the soft zone --- */
+    {
+        rg_plan_t tight = { 0.25, L.rom_max_rad - L.rom_margin_rad, 6.0, 0.5 };
+        CHECK(rg_plan_valid(&tight, &L) != 0, "plan ending exactly at the soft zone is rejected");
+    }
 
     /* --- plan speed check --- */
     {

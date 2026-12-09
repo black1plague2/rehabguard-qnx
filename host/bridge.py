@@ -80,7 +80,8 @@ class Hub:
             if st.get("estop") and not prev.get("estop"):
                 self.event("estop", f"Torque cut: {st.get('estop_reason')}", st)
             if prev.get("estop") and not st.get("estop"):
-                self.event("resume", "Exercise resumed after clinician reset", st)
+                self.event("resume", "Session started by clinician" if prev.get("estop_reason") == "boot"
+                           else "Exercise resumed after clinician reset", st)
             if st.get("plan", {}).get("gen") != prev.get("plan", {}).get("gen"):
                 self.event("plan", "New exercise plan active", st)
         self._prev = st
@@ -154,6 +155,9 @@ class TargetSource:
         if not self.sock:
             return {"ok": 0, "error": "not connected"}
         line = {"reset": {"cmd": "reset"},
+                "new_session": {"cmd": "new_session"},
+                "limits": {"cmd": "limits", "rom_max": cmd.get("rom_max"), "torque": cmd.get("torque"),
+                           "vel": cmd.get("vel"), "source": cmd.get("source", "clinician")},
                 "spasm": {"cmd": "inject", "kind": "spasm", "nm": cmd.get("nm", 0.9), "s": cmd.get("s", 0.5)},
                 "freeze": {"cmd": "inject", "kind": "freeze"},
                 "unfreeze": {"cmd": "inject", "kind": "unfreeze"},
@@ -200,12 +204,36 @@ class SimSource:
         c = cmd["cmd"]
         if c == "spasm":
             return self._ask(f"spasm {cmd.get('nm', 0.9)} {cmd.get('s', 0.5)}")
-        if c in ("reset", "freeze", "unfreeze", "kill"):
+        if c in ("reset", "new_session", "freeze", "unfreeze", "kill"):
             return self._ask(c)
+        ai_flag = 1 if cmd.get("source") == "ai" else 0
         if c == "plan":
-            ai_flag = 1 if cmd.get("source") == "ai" else 0
-            return self._ask(f"plan {cmd['min']} {cmd['max']} {cmd['period']} {cmd['assist']} {ai_flag}")
+            return self._ask(f"plan {cmd['min']!r} {cmd['max']!r} {cmd['period']!r} {cmd['assist']!r} {ai_flag}")
+        if c == "limits":
+            return self._ask(f"limits {cmd['rom_max']!r} {cmd['torque']!r} {cmd['vel']!r} {ai_flag}")
         return {"ok": 0, "error": "unknown command"}
+
+
+NUM_FIELDS = {"plan": ("min", "max", "period", "assist"), "limits": ("rom_max", "torque", "vel"),
+              "spasm": ()}
+
+
+def clean_cmd(req):
+    """Whitelist the command and force numeric fields to finite floats, so nothing
+    from the browser can smuggle extra text into the simulator or target protocol."""
+    c = req["cmd"]
+    if c not in ("reset", "new_session", "freeze", "unfreeze", "kill", "plan", "limits", "spasm"):
+        raise ValueError("unknown command")
+    out = {"cmd": c, "source": "ai" if req.get("source") == "ai" else "clinician"}
+    for k in NUM_FIELDS.get(c, ()):
+        v = float(req[k])
+        if v != v or v in (float("inf"), float("-inf")):
+            raise ValueError(f"{k} not finite")
+        out[k] = v
+    if c == "spasm":
+        out["nm"] = max(-2.0, min(2.0, float(req.get("nm", 0.9))))
+        out["s"] = max(0.05, min(5.0, float(req.get("s", 0.5))))
+    return out
 
 
 def make_handler(hub, src):
@@ -259,10 +287,18 @@ def make_handler(hub, src):
                 return self._json({"error": "bad json"}, 400)
 
             if self.path == "/api/cmd":
+                try:
+                    req = clean_cmd(req)
+                except (KeyError, TypeError, ValueError) as e:
+                    return self._json({"ok": 0, "error": f"bad command: {e}"}, 400)
                 rep = src.command(req)
                 labels = {"spasm": "Fault injected: spasm", "freeze": "Fault injected: encoder freeze",
                           "unfreeze": "Encoder restored", "kill": "Controller process killed",
-                          "reset": "Clinician reset " + ("accepted" if rep.get("ok") else "REFUSED (hand not calm or out of range)")}
+                          "new_session": "New patient session: spasm count and session timer cleared",
+                          "reset": "Clinician start/resume " + ("accepted" if rep.get("ok") else
+                                   "REFUSED (" + {"lockout": "rest period after a spasm",
+                                                  "session_over": "session dose used up"}.get(rep.get("code"),
+                                                  "hand not calm or out of range") + ")")}
                 if req.get("cmd") in labels:
                     hub.event(req["cmd"], labels[req["cmd"]])
                 if req.get("cmd") == "plan":
@@ -272,12 +308,22 @@ def make_handler(hub, src):
                               f"{who} plan {req['min']:.2f}-{req['max']:.2f} rad, {req['period']} s, assist {req['assist']}: "
                               + ("accepted by QNX supervisor" if ok else "REJECTED by QNX supervisor (outside clinician limits)"),
                               extra={"source": who.lower()})
+                if req.get("cmd") == "limits":
+                    who = "AI" if req.get("source") == "ai" else "Clinician"
+                    ok = rep.get("accepted")
+                    hub.event("plan_" + ("ok" if ok else "rejected"),
+                              f"{who} limits: range to {req['rom_max']:.2f} rad, torque {req['torque']:.2f} Nm: "
+                              + ("accepted (stricter)" if ok else "REJECTED by QNX supervisor (AI may only tighten)"),
+                              extra={"source": who.lower()})
                 return self._json(rep)
 
             if self.path == "/api/ai-plan":
                 st = hub.latest or {}
                 proposal = ai.propose_plan(st, hub.events, unsafe=bool(req.get("unsafe")))
-                cmd = {"cmd": "plan", "source": "ai", **{k: proposal[k] for k in ("min", "max", "period", "assist")}}
+                try:
+                    cmd = clean_cmd({"cmd": "plan", "source": "ai", **{k: proposal[k] for k in ("min", "max", "period", "assist")}})
+                except (KeyError, TypeError, ValueError) as e:
+                    return self._json({"proposal": proposal, "reply": {"accepted": 0, "error": str(e)}})
                 rep = src.command(cmd)
                 ok = rep.get("accepted")
                 hub.event("plan_" + ("ok" if ok else "rejected"),

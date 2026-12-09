@@ -9,6 +9,8 @@
 #define DEV_VEL_MAX_RAD_S   ( 6.00)
 #define SPASM_HOLD_NS       (20u * 1000u * 1000u)   /* 20 ms of counter-torque */
 #define PLAN_SPEED_FRACTION 0.5                     /* plan peak speed <= half the overspeed limit */
+#define PLAN_HEADROOM 1.5                           /* plan stays this many margins inside the range ends */
+#define EVENT_QUIET_NS 100000000ull                 /* a rule must be quiet 100 ms before it counts again */
 #define SLEW_DT_MAX_NS      (10u * 1000u * 1000u)
 #define M_TAU               6.28318530717958647692
 
@@ -129,8 +131,8 @@ int rg_plan_valid(const rg_plan_t *p, const rg_limits_t *l)
 {
     double v[] = { p->target_min_rad, p->target_max_rad, p->period_s, p->assist_gain };
     if (!finite_all(v, 4)) return -1;
-    if (p->target_min_rad < l->rom_min_rad + l->rom_margin_rad) return -1;
-    if (p->target_max_rad > l->rom_max_rad - l->rom_margin_rad) return -1;
+    if (p->target_min_rad < l->rom_min_rad + PLAN_HEADROOM * l->rom_margin_rad) return -1;
+    if (p->target_max_rad > l->rom_max_rad - PLAN_HEADROOM * l->rom_margin_rad) return -1;
     if (p->target_max_rad - p->target_min_rad < 0.05) return -1;
     if (p->period_s < 1.0 || p->period_s > 30.0) return -1;
     if (p->assist_gain < 0.0 || p->assist_gain > 1.0) return -1;
@@ -143,7 +145,8 @@ int rg_plan_valid(const rg_plan_t *p, const rg_limits_t *l)
 int rg_plan_fit(rg_plan_t *p, const rg_limits_t *l)
 {
     rg_plan_t o = *p;
-    double lo = l->rom_min_rad + l->rom_margin_rad, hi = l->rom_max_rad - l->rom_margin_rad;
+    double lo = l->rom_min_rad + PLAN_HEADROOM * l->rom_margin_rad;
+    double hi = l->rom_max_rad - PLAN_HEADROOM * l->rom_margin_rad;
     if (p->target_min_rad < lo) p->target_min_rad = lo;
     if (p->target_max_rad > hi) p->target_max_rad = hi;
     if (p->target_max_rad - p->target_min_rad < 0.05) p->target_min_rad = p->target_max_rad - 0.05;
@@ -153,11 +156,16 @@ int rg_plan_fit(rg_plan_t *p, const rg_limits_t *l)
     return memcmp(&o, p, sizeof o) != 0;
 }
 
-/* Count each event once (on its rising edge), not once per control cycle. */
-static void count_edge(rg_safety_state_t *s, rg_reason_t r)
+/* Count each event once, not once per control cycle: a rule that keeps firing, or flickers
+ * on and off, is one event until it has been quiet for EVENT_QUIET_NS. */
+static void count_edge(rg_safety_state_t *s, rg_reason_t r, uint64_t now_ns)
 {
-    if (r != RG_REASON_NONE && r != s->last_reason)
-        s->counts[r]++;
+    if (r != RG_REASON_NONE && r < RG_REASON_COUNT) {
+        uint64_t seen = s->last_seen_ns[r];
+        if (seen == 0 || now_ns < seen || now_ns - seen > EVENT_QUIET_NS)
+            s->counts[r]++;
+        s->last_seen_ns[r] = now_ns ? now_ns : 1;
+    }
     s->last_reason = r;
 }
 
@@ -174,7 +182,7 @@ static rg_decision_t latch(rg_safety_state_t *s, rg_reason_t why, uint64_t now_n
         }
         if (why == RG_REASON_SESSION_END) s->session_over = 1;
     }
-    count_edge(s, why);
+    count_edge(s, why, now_ns);
     s->last_torque_nm = 0.0;
     return d;
 }
@@ -249,7 +257,7 @@ rg_decision_t rg_safety_check(rg_safety_state_t *s, const rg_limits_t *prescript
         }
     }
 
-    count_edge(s, d.reason);
+    count_edge(s, d.reason, now_ns);
     s->last_torque_nm = d.torque_nm;
     return d;
 }

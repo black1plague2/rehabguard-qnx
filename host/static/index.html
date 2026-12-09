@@ -42,7 +42,8 @@
     <header><h2>Safety supervisor</h2><span class="hint">runs on QNX, checks every motor command</span></header>
     <div class="big">
       <div><span id="s-req">–</span><label>commands checked</label></div>
-      <div><span id="s-jit">–</span><label>worst tick jitter</label></div>
+      <div><span id="s-dose">–</span><label>spasms this session</label></div>
+      <div><span id="s-time">–</span><label>session time</label></div>
     </div>
     <table class="rules">
       <thead><tr><th>Rule</th><th>Action</th><th>Times</th></tr></thead>
@@ -53,13 +54,19 @@
 
   <section class="card controls">
     <header><h2>Therapist</h2></header>
-    <button class="primary" id="b-reset">Reset and resume</button>
-    <p class="note" id="reset-note">Reset is only accepted when the hand is calm and inside its range.</p>
+    <div class="row">
+      <button class="primary" id="b-reset">Start session</button>
+      <button id="b-new">New patient session</button>
+    </div>
+    <p class="note" id="reset-note">The motor starts switched off. Start is only accepted when the hand is calm and inside its range.</p>
 
     <h3>AI assistant <small>proposes, never commands</small></h3>
     <div class="row">
       <button id="b-ai">Suggest next plan</button>
       <button id="b-report">Session report</button>
+    </div>
+    <div class="row">
+      <button id="b-gentle">AI: make it gentler</button>
     </div>
 
     <h3>Fault injection <small>demo only</small></h3>
@@ -71,6 +78,7 @@
     <div class="row">
       <button class="warn" id="b-kill">Kill controller</button>
       <button class="warn" id="b-redteam">Unsafe AI plan</button>
+      <button class="warn" id="b-loosen">AI loosens limits</button>
     </div>
   </section>
 

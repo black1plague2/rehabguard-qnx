@@ -118,6 +118,9 @@ def propose_plan(last, events, unsafe=False):
         "Current plan (radians, seconds, assist 0..1): " + json.dumps(plan) +
         ". Spasm stops so far: " + str(spasms) +
         ". Recent events: " + json.dumps([e["text"] for e in events[-15:]]) +
+        ". The safety supervisor rejects any plan with max above " +
+        f"{limits.get('rom_max', 1.3) - 1.5 * limits.get('margin', 0.08):.2f} rad or min below " +
+        f"{limits.get('rom_min', 0.05) + 1.5 * limits.get('margin', 0.08):.2f} rad"
         ". Progress gently: change range by at most 0.1 rad, assist by at most 0.1; if there were spasms, "
         "reduce range and slow down. Reply as JSON with keys min, max, period, assist, why (one sentence)."
     )
@@ -139,7 +142,7 @@ def propose_plan(last, events, unsafe=False):
                "assist": round(min(1.0, plan["assist"] + 0.1), 2),
                "why": "Spasms occurred, so range is reduced and movement slowed."}
     else:
-        top = limits.get("rom_max", 1.3) - limits.get("margin", 0.08) - 0.01
+        top = limits.get("rom_max", 1.3) - 1.5 * limits.get("margin", 0.08) - 0.01   # supervisor headroom rule
         out = {"min": plan["min"], "max": round(min(top, plan["max"] + 0.08), 3), "period": plan["period"],
                "assist": round(max(0.2, plan["assist"] - 0.1), 2),
                "why": "Session was clean, so range is extended slightly and assistance reduced."}
