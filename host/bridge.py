@@ -224,7 +224,7 @@ class SimSource:
             return json.loads(self.p.stdout.readline())
 
     def _run(self):
-        self.hub.event("link", "Running host simulation (same safety code, no real-time OS)")
+        self.hub.event("link", "Running the simulation on this PC: the same safety code, without QNX")
         nxt = time.perf_counter()
         while True:
             st = self._ask("step 20")
