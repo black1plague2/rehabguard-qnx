@@ -23,7 +23,8 @@
 <main class="grid">
   <section class="card joint">
     <header><h2>Joint</h2><span class="hint">0° = straight finger</span></header>
-    <canvas id="gauge" width="520" height="330" aria-label="Joint angle gauge"></canvas>
+    <canvas id="gauge" data-aspect="0.62" role="img" aria-label="Joint angle gauge" aria-describedby="gauge-desc"></canvas>
+    <p class="sr" id="gauge-desc"></p>
     <dl class="readout">
       <div><dt>Angle</dt><dd id="r-angle">–</dd></div>
       <div><dt>Velocity</dt><dd id="r-vel">–</dd></div>
@@ -36,7 +37,7 @@
     <header><h2>Last 10 seconds</h2>
       <span class="legend"><i class="l-plan"></i>prescribed range <i class="l-angle"></i>angle <i class="l-tq"></i>motor torque <i class="l-stop"></i>stopped</span>
     </header>
-    <canvas id="chart" width="900" height="300" aria-label="Angle and torque over time"></canvas>
+    <canvas id="chart" data-aspect="0.36" role="img" aria-label="Finger angle and motor torque over the last 10 seconds; stopped periods shaded red"></canvas>
   </section>
 
   <section class="card safety">
@@ -66,20 +67,24 @@
       <button id="b-ai">Suggest next plan</button>
       <button id="b-report">Session report</button>
     </div>
+    <label class="field" for="ai-note">Tell the AI how the patient is today</label>
+    <textarea id="ai-note" rows="2" maxlength="500" placeholder="e.g. She is tired and the finger is sore, go easier"></textarea>
     <div class="row">
-      <button id="b-gentle">AI: make it gentler</button>
+      <button id="b-gentle">Ask AI to adjust limits</button>
     </div>
 
-    <h3>Fault injection <small>demo only</small></h3>
+    <h3>Break the hardware <small>test mode only</small></h3>
     <div class="row">
       <button class="warn" id="b-spasm">Spasm</button>
-      <button class="warn" id="b-freeze">Encoder freeze</button>
+      <button class="warn" id="b-freeze">Freeze encoder</button>
+      <button class="warn" id="b-kill">Kill controller</button>
       <button id="b-unfreeze">Restore encoder</button>
     </div>
+
+    <h3>Misbehaving AI <small>must be refused</small></h3>
     <div class="row">
-      <button class="warn" id="b-kill">Kill controller</button>
       <button class="warn" id="b-redteam">Unsafe AI plan</button>
-      <button class="warn" id="b-loosen">AI loosens limits</button>
+      <button class="warn" id="b-loosen">Prompt-injected AI loosens limits</button>
     </div>
   </section>
 

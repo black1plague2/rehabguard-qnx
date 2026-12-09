@@ -4,9 +4,9 @@
 
 After a stroke, many people lose the use of their hand. Robotic finger exoskeletons can give them hundreds of guided repetitions a day, far more than a therapist can do by hand. The risk is that a motor strong enough to move a stiff finger is also strong enough to hurt it, especially when the patient has a sudden spasm.
 
-RehabGuard sits between the exercise software and the motor. It checks every single motor command, 1,000 times a second, against limits the therapist set for that patient. The motor starts switched off and only moves after the therapist starts the session. If something goes wrong (a spasm, a crash, a broken sensor, a bad AI suggestion) the motor goes limp within milliseconds and stays off until the therapist says it is safe. After a spasm the patient gets a rest, and the exercise range shrinks a little.
+RehabGuard sits between the exercise software and the motor. It checks every single motor command (designed for 1,000 a second; the emulator in our video runs slower) against limits the therapist set for that patient. The motor starts switched off and only moves after the therapist starts the session. If something goes wrong (a spasm, a crash, a broken sensor, a bad AI suggestion) the motor goes limp within milliseconds and stays off until the therapist says it is safe. After a spasm the patient gets a rest, and the exercise range shrinks a little.
 
-An AI assistant (Gemini) helps the therapist: it writes a plain-English session report and suggests how to adjust the next exercise. But it can only *suggest*, and it can only ever make the exercise gentler. The QNX safety supervisor decides.
+An AI assistant (Gemini) helps the therapist: it writes a plain-English session report, suggests how to adjust the next exercise, and turns a quick note ("she's tired today, go easier") into new safety limits. But it can only *suggest*, and it can only ever make the exercise gentler. The QNX safety supervisor decides.
 
 > Category: **Robotics & Medical**. Runs on QNX 8.0 (x86_64, in QEMU).
 
@@ -48,9 +48,10 @@ flowchart LR
 | Patient spasms | 10 s rest before a restart is allowed, and the range shrinks a little |
 | 3 spasms, or 20 minutes of exercise | session over |
 | Force changes too suddenly | ramped smoothly |
-| Exercise software crashes or freezes | motor off within 5 ms, QNX restarts the software |
+| Exercise software crashes or freezes | motor off within one watchdog period (5 ms by design, 20 ms on the emulator), and the software is restarted |
 | Encoder stops working or its data gets old | motor off |
 | AI suggests an exercise outside the limits, or tries to loosen a limit | rejected (at run time limits can only get stricter) |
+| Another program on the robot tries to drive the motor (`tools/rg_rogue.c`) | refused by QNX twice: it cannot open the drive, and the supervisor refuses its user id |
 | Therapist presses restart while the hand is still moving or spasming | restart refused |
 
 Full hazard table with code and test links: [docs/HAZARDS.md](docs/HAZARDS.md).
@@ -66,8 +67,8 @@ Full hazard table with code and test links: [docs/HAZARDS.md](docs/HAZARDS.md).
 | System logger (`slog2`) | supervisor |
 | Timer pulses at 1 kHz (`timer_create` + `SIGEV_PULSE_INIT`), `SCHED_FIFO` priorities | supervisor, controller |
 | SLM (System Launch and Monitor) restart | [qnx/slm/rehabguard-slm.xml](qnx/slm/rehabguard-slm.xml) |
-| Least privilege: each process drops to its own user after start-up; only the supervisor's user can write the drive | [src/common/rg_priv.h](src/common/rg_priv.h), [qnx/start.sh](qnx/start.sh) |
-| Build with `qcc` for x86_64 / aarch64le | [Makefile](Makefile) |
+| Least privilege: the supervisor, controller and telemetry each drop to their own user after start-up; only the supervisor's user can write the drive (the simulated drive itself stays root, as a real driver would) | [src/common/rg_priv.h](src/common/rg_priv.h), [qnx/start.sh](qnx/start.sh) |
+| Build with `qcc` for QNX 8.0 x86_64 | [Makefile](Makefile) |
 
 ## Try it
 

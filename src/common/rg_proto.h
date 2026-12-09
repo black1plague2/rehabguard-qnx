@@ -6,7 +6,7 @@
  *   rg-telemetry  --MsgSend(SET_PLAN / SET_LIMITS / RESET / NEW_SESSION / INJECT)--> rg-supervisor
  *
  * The supervisor is the only process allowed to open the actuator for writing
- * (the device node is owned by its user, mode 0600). It checks every sender's
+ * (the device node is owned by its user, mode 0644: only that user may write). It checks every sender's
  * user id with ConnectClientInfo(): only the controller's uid may send torque,
  * only the telemetry uid may send commands. Every torque request blocks
  * the controller until the supervisor has checked and applied it; because QNX

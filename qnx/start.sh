@@ -11,9 +11,11 @@
 #   RG_WATCHDOG_US=5000  controller watchdog. On QEMU use 20000: an emulator is not real time.
 #   RG_PEER=10.0.2.2     the one remote address allowed to connect to telemetry (default: none)
 #   RG_SLM=0             skip SLM and use the plain launcher below
+#   RG_CTRL_US=1000      controller period; raise it if the emulator cannot keep up
 D=/data/rehabguard
 SUP_UID=1101; CTL_UID=1102; TEL_UID=1103
 WD=${RG_WATCHDOG_US:-5000}
+CTRL=${RG_CTRL_US:-1000}
 TEST=""; [ "${RG_TEST:-0}" = "1" ] && TEST="-T"
 PEER=""; [ -n "$RG_PEER" ] && PEER="-a $RG_PEER"
 KEY=""; [ -f $D/etc/token ] && KEY="-K $D/etc/token"   # dashboard shared secret (made by deploy.sh)
@@ -26,11 +28,14 @@ if [ "${RG_SLM:-1}" = "1" ] && command -v slm >/dev/null 2>&1; then
         $D/etc/rehabguard-slm.xml > /tmp/rehabguard-slm.xml
     slm -V /tmp/rehabguard-slm.xml &
 else
-    echo "starting without SLM (watchdog ${WD} us${TEST:+, TEST MODE}); a shell loop restarts the controller"
+    echo "starting without SLM (watchdog ${WD} us${TEST:+, TEST MODE}); shell loops restart the supervisor and controller"
     on -p 63 $D/bin/rg-plant -p 63 -u $SUP_UID &
     waitfor /dev/rehab/joint0 5
-    on -p 60 $D/bin/rg-supervisor -p 60 -w $WD -U $SUP_UID -c $CTL_UID -m $TEL_UID $TEST &
+    # If the supervisor itself dies, the plant drops torque to zero within 20 ms on its own;
+    # the restarted supervisor comes back with the motor latched off until the therapist starts it.
+    ( while true; do on -p 60 $D/bin/rg-supervisor -p 60 -w $WD -U $SUP_UID -c $CTL_UID -m $TEL_UID $TEST
+              echo "rg-supervisor exited, restarting latched"; sleep 1; done ) &
     waitfor /dev/name/local/rehabguard_supervisor 5
-    ( while true; do on -p 50 $D/bin/rg-controller -p 50 -U $CTL_UID; echo "rg-controller exited, restarting"; sleep 1; done ) &
+    ( while true; do on -p 50 $D/bin/rg-controller -p 50 -t $CTRL -U $CTL_UID; echo "rg-controller exited, restarting"; sleep 1; done ) &
     on -p 10 $D/bin/rg-telemetry -p 10 -U $TEL_UID $PEER $KEY &
 fi

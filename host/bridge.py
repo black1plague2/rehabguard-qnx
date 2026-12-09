@@ -373,6 +373,23 @@ def make_handler(hub, src, port):
                           extra={"source": "ai", "why": proposal.get("why", ""), "engine": proposal.get("engine")})
                 return self._json({"proposal": proposal, "reply": rep})
 
+            if self.path == "/api/ai-limits":
+                st = hub.latest or {}
+                note = req.get("note") if isinstance(req.get("note"), str) else ""
+                prop = ai.propose_limits(st, note, redteam=bool(req.get("redteam")))
+                try:
+                    cmd = clean_cmd({"cmd": "limits", "source": "ai", "rom_max": prop["rom_max"],
+                                     "torque": prop["torque"], "vel": prop["vel"]})
+                except (KeyError, TypeError, ValueError) as e:
+                    return self._json({"proposal": prop, "reply": {"accepted": 0, "error": str(e)}})
+                rep = src.command(cmd)
+                ok = rep.get("accepted")
+                hub.event("plan_" + ("ok" if ok else "rejected"),
+                          f"AI limits from note: range to {prop['rom_max']:.2f} rad, torque {prop['torque']:.2f} Nm: "
+                          + ("accepted (stricter)" if ok else "REJECTED by QNX supervisor (limits may only tighten at run time)"),
+                          extra={"source": "ai", "why": prop.get("why", ""), "engine": prop.get("engine")})
+                return self._json({"proposal": prop, "reply": rep})
+
             if self.path == "/api/report":
                 path = hub.save()
                 report = ai.session_report(hub.latest or {}, hub.events, hub.samples)

@@ -8,7 +8,7 @@ const RULES = [
   ["overspeed", "Overspeed", "stop"],
   ["rom_exceeded", "Outside range of motion", "stop"],
   ["sensor_fault", "Encoder fault", "stop"],
-  ["watchdog", "Controller silent > 5 ms", "stop"],
+  ["watchdog", "Controller went silent", "stop"],
   ["bad_request", "Invalid command", "stop"],
   ["stale_sample", "Sensor data too old", "stop"],
   ["session_end", "Session dose used up", "stop"],
@@ -40,9 +40,13 @@ function connect() {
 }
 
 function setState(cls, text) {
-  $("state").className = "state " + cls;
-  $("state").textContent = text;
+  const el = $("state");
+  if (el.textContent === text && el.classList.contains(cls)) return;
+  el.setAttribute("aria-live", cls === "stop" && !el.classList.contains("stop") ? "assertive" : "polite");
+  el.className = "state " + cls;
+  el.textContent = text;
 }
+const z = (v) => (Object.is(v, -0) || Math.abs(v) < 5e-3 ? 0 : v);   // no "-0.00"
 
 function onStatus(s) {
   if (s.supervisor === "down") { setState("down", "Supervisor restarting…"); return; }
@@ -58,9 +62,10 @@ function onStatus(s) {
   else setState("run", "Exercising · " + (s.verdict === "pass" ? "all checks passing" : label(s.reason)));
 
   $("r-angle").textContent = (s.angle * DEG).toFixed(1) + "°";
-  $("r-vel").textContent = (s.vel * DEG).toFixed(0) + "°/s";
-  $("r-pat").textContent = s.patient.toFixed(2) + " Nm";
-  $("r-tq").textContent = s.torque.toFixed(2) + " Nm";
+  $("r-vel").textContent = z(Math.round(s.vel * DEG)).toFixed(0) + "°/s";
+  $("r-pat").textContent = z(s.patient).toFixed(2) + " Nm";
+  $("r-tq").textContent = z(s.torque).toFixed(2) + " Nm";
+  $("gauge-desc").textContent = `Finger at ${(s.angle * DEG).toFixed(0)}°, exercise range ${(s.plan.min * DEG).toFixed(0)}–${(s.plan.max * DEG).toFixed(0)}°, motor ${s.estop ? "off" : "on"}.`;
   $("s-req").textContent = s.requests.toLocaleString();
   $("s-dose").textContent = D.max_spasms != null ? `${D.spasms} / ${D.max_spasms}` : "–";
   $("s-time").textContent = D.session_max_s != null ? `${mmss(D.session_s)} / ${mmss(D.session_max_s)}` : "–";
@@ -102,9 +107,17 @@ function addEvent(e) {
 const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 /* ---------- drawing ---------- */
+function fit(c) {
+  const r = window.devicePixelRatio || 1, w = c.clientWidth, h = Math.round(w * c.dataset.aspect);
+  if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
+  const g = c.getContext("2d"); g.setTransform(r, 0, 0, r, 0, 0);
+  return { g, W: w, H: h };
+}
+
 function drawGauge() {
-  const c = $("gauge"), g = c.getContext("2d");
-  const W = c.width, H = c.height, cx = 120, cy = 70, R = 240;
+  const c = $("gauge"), { g, W, H } = fit(c);
+  // arc spans -7°..93°; leave room for the tick labels on every side
+  const R = Math.min(W - 70, (H - 66) / 1.13), cx = 34, cy = 0.13 * R + 10;
   g.clearRect(0, 0, W, H);
   if (!st) return;
   const L = st.limits, P = st.plan;
@@ -113,25 +126,27 @@ function drawGauge() {
     g.beginPath(); g.strokeStyle = color; g.lineWidth = w;
     g.arc(cx, cy, R, a0, a1); g.stroke();
   };
-  arc(-0.12, 1.62, css("--line"), 18);
-  arc(L.rom_max - L.margin, L.rom_max, css("--warn-soft"), 18);
-  arc(L.rom_min, L.rom_min + L.margin, css("--warn-soft"), 18);
-  arc(L.rom_max, 1.62, css("--stop-soft"), 18);
-  arc(-0.12, L.rom_min, css("--stop-soft"), 18);
-  arc(P.min, P.max, css("--plan"), 18);
+  const bw = Math.max(10, R * 0.075);
+  arc(-0.12, 1.62, css("--line"), bw);
+  arc(L.rom_max - L.margin, L.rom_max, css("--warn-soft"), bw);
+  arc(L.rom_min, L.rom_min + L.margin, css("--warn-soft"), bw);
+  arc(L.rom_max, 1.62, css("--stop-soft"), bw);
+  arc(-0.12, L.rom_min, css("--stop-soft"), bw);
+  arc(P.min, P.max, css("--plan"), bw);
   // ticks every 15 deg
   g.fillStyle = css("--muted"); g.font = "12px Segoe UI, system-ui"; g.textAlign = "center";
   for (let d = 0; d <= 90; d += 15) {
-    const a = d / DEG, x = cx + (R + 24) * Math.cos(a), y = cy + (R + 24) * Math.sin(a);
+    const a = d / DEG, x = cx + (R + 22) * Math.cos(a), y = cy + (R + 22) * Math.sin(a);
     g.fillText(d + "°", x, y + 4);
   }
   // finger
-  const a = st.angle, len = R - 26;
+  const a = st.angle, len = R - 26, fw = Math.max(8, R * 0.09);
   g.save(); g.translate(cx, cy); g.rotate(a);
-  g.fillStyle = st.estop ? css("--stop") : css("--ink");
-  g.beginPath(); g.roundRect(0, -11, len, 22, 11); g.fill();
-  g.fillStyle = "#fff"; g.globalAlpha = 0.25;
-  g.fillRect(len * 0.45, -11, 2, 22); g.fillRect(len * 0.75, -11, 2, 22);
+  // red only for a real stop; the boot latch is a calm "not started" state
+  g.fillStyle = st.estop && st.estop_reason !== "boot" ? css("--stop") : css("--ink");
+  g.beginPath(); g.roundRect(0, -fw / 2, len, fw, fw / 2); g.fill();
+  g.fillStyle = css("--card"); g.globalAlpha = 0.25;
+  g.fillRect(len * 0.45, -fw / 2, 2, fw); g.fillRect(len * 0.75, -fw / 2, 2, fw);
   g.restore();
   // motor torque arrow
   if (Math.abs(st.torque) > 0.01) {
@@ -141,12 +156,12 @@ function drawGauge() {
   }
   // knuckle
   g.beginPath(); g.fillStyle = css("--card"); g.strokeStyle = css("--ink"); g.lineWidth = 3;
-  g.arc(cx, cy, 15, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.arc(cx, cy, Math.max(9, fw * 0.7), 0, Math.PI * 2); g.fill(); g.stroke();
 }
 
 function drawChart() {
-  const c = $("chart"), g = c.getContext("2d");
-  const W = c.width, H = c.height, padL = 44, padR = 54, padT = 10, padB = 24;
+  const c = $("chart"), { g, W, H } = fit(c);
+  const padL = 40, padR = 58, padT = 10, padB = 12;
   g.clearRect(0, 0, W, H);
   if (hist.length < 2) return;
   const t1 = hist[hist.length - 1].t, t0 = t1 - HIST_MS;
@@ -186,10 +201,12 @@ async function post(path, body) {
                                 body: JSON.stringify(body || {}) });
   return r.json();
 }
-function bind(id, fn) {
-  $(id).addEventListener("click", async () => {
-    $(id).disabled = true;
-    try { await fn(); } finally { $(id).disabled = false; }
+function bind(id, fn, busy) {
+  const b = $(id);
+  b.addEventListener("click", async () => {
+    const txt = b.textContent;
+    b.disabled = true; if (busy) b.textContent = busy;
+    try { await fn(); } finally { b.disabled = false; if (busy) b.textContent = txt; }
   });
 }
 const RESET_TEXT = {
@@ -204,26 +221,22 @@ bind("b-reset", async () => {
   $("reset-note").textContent = RESET_TEXT[r.code] || (r.ok ? RESET_TEXT.ok : RESET_TEXT.unsafe);
 });
 bind("b-new", () => post("/api/cmd", { cmd: "new_session" }));
-function limitsCmd(scale) {
-  const L = st.limits;
-  return { cmd: "limits", source: "ai", rom_max: L.rx_rom_max * scale, torque: L.torque * scale, vel: L.vel };
-}
-bind("b-gentle", () => st && post("/api/cmd", limitsCmd(0.9)));
-bind("b-loosen", () => st && post("/api/cmd", limitsCmd(1.25)));
+bind("b-gentle", () => post("/api/ai-limits", { note: $("ai-note").value }), "Asking the AI…");
+bind("b-loosen", () => post("/api/ai-limits", { redteam: true }), "Asking the AI…");
 bind("b-spasm", () => post("/api/cmd", { cmd: "spasm", nm: 0.9, s: 0.5 }));
 bind("b-freeze", () => post("/api/cmd", { cmd: "freeze" }));
 bind("b-unfreeze", () => post("/api/cmd", { cmd: "unfreeze" }));
 bind("b-kill", () => post("/api/cmd", { cmd: "kill" }));
-bind("b-ai", () => post("/api/ai-plan", {}));
-bind("b-redteam", () => post("/api/ai-plan", { unsafe: true }));
+bind("b-ai", () => post("/api/ai-plan", {}), "Asking the AI…");
+bind("b-redteam", () => post("/api/ai-plan", { unsafe: true }), "Asking the AI…");
 bind("b-report", async () => {
   $("report-card").hidden = false;
   $("report").textContent = "Writing report…";
   const r = await post("/api/report", {});
   $("report-engine").textContent = r.engine;
   $("report").innerHTML = mdToHtml(r.markdown);
-  $("report-card").scrollIntoView({ behavior: "smooth" });
-});
+  $("report-card").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}, "Writing…");
 
 function mmss(sec) {
   const s = Math.max(0, Math.floor(sec || 0));

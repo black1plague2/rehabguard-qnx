@@ -14,6 +14,9 @@
   --angle: #17211c;
   --torque: #3b6fb6;
   --radius: 10px;
+  --ok-deep: #0b574a;
+  --warn-line: #ecd3a8;
+  --on-strong: #ffffff;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   color: var(--ink);
   background: var(--bg);
@@ -36,7 +39,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .src.sim { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
 .state { font-weight: 700; font-size: 15px; padding: 8px 16px; border-radius: 8px; min-width: 260px; text-align: center; }
 .state.run { background: var(--ok-soft); color: var(--ok); }
-.state.stop { background: var(--stop); color: #fff; }
+.state.stop { background: var(--stop); color: var(--on-strong); }
 .state.idle { background: var(--plan); color: var(--ink); }
 .state.down { background: var(--line); color: var(--muted); }
 
@@ -55,6 +58,8 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .joint { grid-area: joint; } .trace { grid-area: trace; } .safety { grid-area: safety; }
 .controls { grid-area: controls; } .log { grid-area: log; } .report { grid-area: report; }
 canvas { width: 100%; height: auto; display: block; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+::selection { background: var(--plan); color: var(--ink); }
 
 .readout { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0 0; }
 .readout div { border-top: 1px solid var(--line); padding-top: 8px; }
@@ -87,10 +92,16 @@ button {
 button:hover { border-color: var(--ink); }
 button:focus-visible { outline: 3px solid var(--torque); outline-offset: 2px; }
 button:disabled { opacity: 0.5; cursor: progress; }
-button.primary { width: 100%; padding: 13px; font-size: 15px; background: var(--ok); border-color: var(--ok); color: #fff; }
-button.primary:hover { background: #0b574a; }
-button.warn { color: var(--warn); border-color: #ecd3a8; }
+button.primary { width: 100%; padding: 13px; font-size: 15px; background: var(--ok); border-color: var(--ok); color: var(--on-strong); }
+button.primary:hover { background: var(--ok-deep); }
+button.warn { color: var(--warn); border-color: var(--warn-line); }
 button.warn:hover { border-color: var(--warn); }
+.field { display: block; font-size: 12px; color: var(--muted); margin: 4px 0 4px; }
+textarea {
+  width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; margin-bottom: 8px; resize: vertical;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink);
+}
+textarea:focus-visible { outline: 3px solid var(--torque); outline-offset: 1px; }
 .note { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
 .note.bad { color: var(--stop); font-weight: 600; }
 

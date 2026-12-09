@@ -1,6 +1,5 @@
 # RehabGuard build.
 #   make                      -> QNX 8.0 x86_64 binaries (QEMU), needs `source ~/qnx800/qnxsdp-env.sh`
-#   make ARCH=aarch64le       -> QNX 8.0 for Raspberry Pi 5
 #   make test-host            -> unit tests on the build host with gcc/clang
 #   make test-qnx             -> unit tests built for QNX (run them on the target)
 
@@ -12,7 +11,7 @@ OUT     := build/$(ARCH)
 COMMON  := src/common/safety.c src/common/model.c
 HDRS    := $(wildcard src/common/*.h)
 
-BINS := $(OUT)/rg-plant $(OUT)/rg-supervisor $(OUT)/rg-controller $(OUT)/rg-telemetry
+BINS := $(OUT)/rg-plant $(OUT)/rg-supervisor $(OUT)/rg-controller $(OUT)/rg-telemetry $(OUT)/rg-rogue
 
 all: $(BINS)
 
@@ -30,6 +29,9 @@ $(OUT)/rg-controller: src/controller/rg_controller.c $(COMMON) $(HDRS) | $(OUT)
 
 $(OUT)/rg-telemetry: src/telemetry/rg_telemetry.c $(COMMON) $(HDRS) | $(OUT)
 	$(CC) $(CFLAGS) -o $@ src/telemetry/rg_telemetry.c $(COMMON) $(LDLIBS) -lsocket
+
+$(OUT)/rg-rogue: tools/rg_rogue.c $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ tools/rg_rogue.c
 
 test-qnx: $(OUT)/rg-tests $(OUT)/rg-dose-tests
 $(OUT)/rg-tests: tests/test_safety.c $(COMMON) $(HDRS) | $(OUT)

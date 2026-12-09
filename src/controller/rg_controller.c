@@ -4,7 +4,7 @@
  * to apply it with a synchronous MsgSend. It never touches the motor itself.
  *
  * It can crash or hang (try `slay rg-controller`): the supervisor's watchdog
- * cuts torque within 5 ms, and SLM restarts this process (qnx/slm).
+ * cuts torque within one watchdog period, and the launcher restarts this process (qnx/start.sh).
  *
  * Options: -p prio (default 50), -t period_us (default 1000; use a longer
  * period on an emulator, together with the supervisor -w option), -U uid (drop
@@ -103,19 +103,11 @@ int main(int argc, char **argv)
     memset(&req, 0, sizeof req);
     req.hdr.type = RG_MSG_TORQUE_REQ;
 
-    uint64_t last = 0, worst_late_us = 0, n = 0;
+    uint64_t n = 0;
     struct _pulse pulse;
     for (;;) {
         if (MsgReceivePulse(chid, &pulse, sizeof pulse, NULL) == -1) continue;
         if (pulse.code != RG_PULSE_TICK) continue;
-
-        uint64_t t = now_ns();
-        if (last) {
-            uint64_t p = (t - last) / 1000u;
-            uint64_t late = p > (uint64_t)period_us ? p - (uint64_t)period_us : 0;
-            if (late > worst_late_us) worst_late_us = late;
-        }
-        last = t;
 
         /* New plans only start at a cycle boundary (hand fully extended),
          * so a plan change never makes the target jump. */
@@ -127,7 +119,7 @@ int main(int argc, char **argv)
         }
 
         req.torque_nm = rg_ctrl_step(&ctrl, &plan, &sample, dt);
-        req.ctrl_t_ns = t;
+        req.ctrl_t_ns = now_ns();
         req.hdr.seq++;
 
         /* bounded: a stuck supervisor must not freeze this loop (the drive times out on its own) */
@@ -155,9 +147,8 @@ int main(int argc, char **argv)
         }
 
         if (++n % 5000 == 0)
-            fprintf(stderr, "rg-controller: %llu cycles, rms err %.3f rad, worst late %llu us\n",
+            fprintf(stderr, "rg-controller: %llu cycles, rms tracking error %.3f rad\n",
                     (unsigned long long)n,
-                    ctrl.n ? sqrt(ctrl.rms_err_acc / (double)ctrl.n) : 0.0,
-                    (unsigned long long)worst_late_us);
+                    ctrl.n ? sqrt(ctrl.rms_err_acc / (double)ctrl.n) : 0.0);
     }
 }

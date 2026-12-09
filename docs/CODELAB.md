@@ -1,6 +1,6 @@
 # Codelab: put a safety gate between your code and a motor, with QNX message passing
 
-**Time:** about 45 minutes · **Level:** you know C, you are new to QNX · **Target:** QNX 8.0 in QEMU (x86_64) or Raspberry Pi 5
+**Time:** about 45 minutes · **Level:** you know C, you are new to QNX · **Target:** QNX 8.0 in QEMU (x86_64)
 
 You will build three small programs:
 
@@ -202,6 +202,6 @@ Now `slay controller` and `cat /dev/demo/motor` shows `torque=0.000 Nm`. To brin
 | Resource manager: a driver is a normal process that owns a path | `motor.c` |
 | Synchronous message passing with priority inheritance | supervisor ↔ controller |
 | Pulses for periodic work and watchdogs | controller timer, supervisor watchdog |
-| Least privilege: only one process may write the motor | `_IO_FLAG_WR` check; add a QNX security policy for the real thing |
+| Least privilege: only one process may write the motor | `_IO_FLAG_WR` check plus a device node owned by the supervisor's user |
 
 Next: read how RehabGuard adds spasm detection, a latched stop that only a human can clear, and an AI that may suggest exercise plans but never drive the motor: [README](../README.md), [HAZARDS](HAZARDS.md).

@@ -1,6 +1,6 @@
 /*
  * rg-supervisor: the safety core. The only process that may write torque to
- * /dev/rehab/joint0 (the node is owned by the supervisor's user, mode 0600).
+ * /dev/rehab/joint0 (the node is owned by the supervisor's user, mode 0644: others may read, only the owner may write).
  *
  * Single-threaded on purpose: every request (torque, status, plan, limits,
  * start/reset, fault injection, watchdog tick) arrives on ONE QNX channel and
@@ -234,7 +234,7 @@ static void on_command(int rcvid, const msg_t *msg, const struct _msg_info *info
 {
     switch (msg->hdr.type) {
     case RG_MSG_SET_PLAN: {
-        if (info->srcmsglen < sizeof msg->plan) { reject(rcvid, EBADMSG, "short plan", info); return; }
+        if (info->msglen < sizeof msg->plan) { reject(rcvid, EBADMSG, "short plan", info); return; }
         rg_set_plan_rep_t rep = { 0, 0 };
         rg_limits_t eff = rg_limits_effective(&safety, &limits);
         if (rg_plan_valid(&msg->plan.plan, &eff) == 0) {
@@ -251,7 +251,7 @@ static void on_command(int rcvid, const msg_t *msg, const struct _msg_info *info
         return;
     }
     case RG_MSG_SET_LIMITS: {
-        if (info->srcmsglen < sizeof msg->limits) { reject(rcvid, EBADMSG, "short limits", info); return; }
+        if (info->msglen < sizeof msg->limits) { reject(rcvid, EBADMSG, "short limits", info); return; }
         rg_set_plan_rep_t rep = { 0, 0 };
         rg_limits_t nl = limits;
         nl.rom_max_rad = msg->limits.rom_max_rad;
@@ -294,7 +294,7 @@ static void on_command(int rcvid, const msg_t *msg, const struct _msg_info *info
     }
     case RG_MSG_INJECT: {
         if (!test_mode) { reject(rcvid, EPERM, "fault injection outside test mode", info); return; }
-        if (info->srcmsglen < sizeof msg->inject) { reject(rcvid, EBADMSG, "short inject", info); return; }
+        if (info->msglen < sizeof msg->inject) { reject(rcvid, EBADMSG, "short inject", info); return; }
         rg_inject_req_t r = msg->inject;
         int rc = drive(DCMD_RG_INJECT, &r, sizeof r);
         log_event("TEST fault injected: %s", r.kind == RG_INJECT_SPASM ? "spasm" :
@@ -390,6 +390,12 @@ int main(int argc, char **argv)
             case RG_PULSE_TICK:
                 on_tick();
                 break;
+            case _PULSE_CODE_UNBLOCK:
+                /* name_attach channels carry _NTO_CHF_UNBLOCK: a client whose
+                 * TimerTimeout fired waits for us to release it. We never hold a
+                 * reply, so release it with ETIMEDOUT right away. */
+                MsgError(msg.pulse.value.sival_int, ETIMEDOUT);
+                break;
             case _PULSE_CODE_DISCONNECT:
                 if (msg.pulse.scoid == ctrl_scoid) ctrl_scoid = -1;
                 ConnectDetach(msg.pulse.scoid);
@@ -400,14 +406,14 @@ int main(int argc, char **argv)
             continue;
         }
 
-        if (info.srcmsglen < sizeof(uint16_t)) { reject(rcvid, EBADMSG, "empty message", &info); continue; }
+        if (info.msglen < sizeof(uint16_t)) { reject(rcvid, EBADMSG, "empty message", &info); continue; }
         if (msg.type == _IO_CONNECT) { MsgReply(rcvid, EOK, NULL, 0); continue; }
         if (msg.type > _IO_BASE && msg.type <= _IO_MAX) { MsgError(rcvid, ENOSYS); continue; }
-        if (info.srcmsglen < sizeof(rg_hdr_t)) { reject(rcvid, EBADMSG, "short header", &info); continue; }
+        if (info.msglen < sizeof(rg_hdr_t)) { reject(rcvid, EBADMSG, "short header", &info); continue; }
 
         switch (msg.hdr.type) {
         case RG_MSG_TORQUE_REQ:
-            if (info.srcmsglen < sizeof msg.torque) { reject(rcvid, EBADMSG, "short torque", &info); break; }
+            if (info.msglen < sizeof msg.torque) { reject(rcvid, EBADMSG, "short torque", &info); break; }
             on_torque(rcvid, &msg.torque, &info);
             break;
         case RG_MSG_GET_STATUS:                 /* read-only: anyone may ask */

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | QNX version | QNX SDP 8.0 (free non-commercial licence, "QNX Everywhere") |
-| Target | QNX 8.0 x86_64 in QEMU (official quick start image). `ARCH=aarch64le` builds for Arm but has not been tried on hardware. |
+| Target | QNX 8.0 x86_64 in QEMU (official quick start image). Other architectures are not tried. |
 | Toolchain | `qcc -Vgcc_ntox86_64` (GCC-based, from SDP 8.0) |
 | Host | Ubuntu 24.04 (native or WSL2 on Windows 11). Python 3.10+ for the dashboard. |
 
@@ -79,4 +79,3 @@ python3 host/bridge.py --sim
 | `src/plant`, `src/supervisor`, `src/controller`, `src/telemetry` | written against the QNX 8.0 APIs and syntax-checked against stub headers; first build on SDP 8.0 pending |
 | `qnx/start.sh` (plain launcher, `RG_SLM=0`) | the supported way to start; uses only `on`, `waitfor`, `slay` |
 | `qnx/slm/rehabguard-slm.xml` | element names to be checked against the SLM reference on the target |
-| `qnx/secpol/rehabguard.secpol` | draft, not used; the running isolation is per-process users (above) |
