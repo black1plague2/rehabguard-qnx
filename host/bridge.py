@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""
+RehabGuard host bridge: QNX target (or host simulator) -> clinician dashboard + Gemini.
+
+    python host/bridge.py --target 127.0.0.1:7070 [--ssh root@<target-ip>]   # real QNX target
+    python host/bridge.py --sim                                              # no target: host simulator
+
+Opens http://localhost:8080. Standard library only; Gemini is optional
+(pip install google-genai, and `gcloud auth application-default login`).
+
+Nothing here is in the real-time path. The AI can only *propose* an exercise
+plan; the QNX supervisor accepts or rejects it against the clinician's limits.
+"""
+import argparse
+import json
+import os
+import queue
+import socket
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+STATIC = HERE / "static"
+SESSIONS = HERE / "sessions"
+
+sys.path.insert(0, str(HERE))
+import ai  # noqa: E402
+
+
+class Hub:
+    """Fan-out of status lines and events to SSE clients, plus the session record."""
+
+    def __init__(self):
+        self.clients = set()
+        self.lock = threading.Lock()
+        self.latest = None
+        self.samples = []       # 10 Hz
+        self.events = []
+        self.started = time.time()
+        self._last_keep = 0.0
+        self._prev = None
+
+    def subscribe(self):
+        q = queue.Queue(maxsize=200)
+        with self.lock:
+            self.clients.add(q)
+        return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            self.clients.discard(q)
+
+    def publish(self, kind, obj):
+        line = json.dumps({"kind": kind, "data": obj})
+        with self.lock:
+            dead = []
+            for q in self.clients:
+                try:
+                    q.put_nowait(line)
+                except queue.Full:
+                    dead.append(q)
+            for q in dead:
+                self.clients.discard(q)
+
+    def on_status(self, st):
+        self.latest = st
+        now = time.time()
+        if now - self._last_keep >= 0.1:
+            self._last_keep = now
+            self.samples.append({k: st.get(k) for k in ("t", "angle", "vel", "patient", "torque", "estop")})
+            if len(self.samples) > 36000:
+                self.samples = self.samples[-36000:]
+        prev = self._prev
+        if prev is not None:
+            if st.get("estop") and not prev.get("estop"):
+                self.event("estop", f"Torque cut: {st.get('estop_reason')}", st)
+            if prev.get("estop") and not st.get("estop"):
+                self.event("resume", "Exercise resumed after clinician reset", st)
+            if st.get("plan", {}).get("gen") != prev.get("plan", {}).get("gen"):
+                self.event("plan", "New exercise plan active", st)
+        self._prev = st
+        self.publish("status", st)
+
+    def event(self, kind, text, st=None, extra=None):
+        st = st or self.latest or {}
+        ev = {"time": time.strftime("%H:%M:%S"), "t_ms": st.get("t"), "kind": kind, "text": text}
+        if extra:
+            ev.update(extra)
+        self.events.append(ev)
+        self.publish("event", ev)
+        return ev
+
+    def save(self):
+        SESSIONS.mkdir(exist_ok=True)
+        path = SESSIONS / time.strftime("session-%Y%m%d-%H%M%S.json")
+        path.write_text(json.dumps({"events": self.events, "samples": self.samples,
+                                    "last": self.latest}, indent=1))
+        return path
+
+
+class TargetSource:
+    """Talks to rg-telemetry on the QNX target over TCP."""
+
+    def __init__(self, hub, addr, ssh=None):
+        self.hub, self.addr, self.ssh = hub, addr, ssh
+        self.sock = None
+        self.replies = queue.Queue()
+        self.label = f"QNX 8.0 target {addr[0]}:{addr[1]}"
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while True:
+            try:
+                s = socket.create_connection(self.addr, timeout=5)
+                s.settimeout(None)
+                self.sock = s
+                self.hub.event("link", f"Connected to {self.label}")
+                buf = b""
+                while True:
+                    chunk = s.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        self._line(line)
+            except OSError as e:
+                self.hub.publish("link", {"up": False, "error": str(e)})
+            self.sock = None
+            time.sleep(1.0)
+
+    def _line(self, raw):
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            return
+        if "event" in obj:
+            self.replies.put(obj)
+        else:
+            obj["source"] = "qnx"
+            self.hub.on_status(obj)
+
+    def command(self, cmd):
+        if cmd["cmd"] == "kill":
+            if not self.ssh:
+                return {"ok": 0, "error": "start bridge with --ssh user@ip to kill the controller"}
+            r = subprocess.run(["ssh", self.ssh, "slay -f rg-controller"], capture_output=True, text=True, timeout=10)
+            return {"event": "kill", "ok": int(r.returncode == 0)}
+        if not self.sock:
+            return {"ok": 0, "error": "not connected"}
+        line = {"reset": {"cmd": "reset"},
+                "spasm": {"cmd": "inject", "kind": "spasm", "nm": cmd.get("nm", 0.9), "s": cmd.get("s", 0.5)},
+                "freeze": {"cmd": "inject", "kind": "freeze"},
+                "unfreeze": {"cmd": "inject", "kind": "unfreeze"},
+                "plan": {"cmd": "plan", "min": cmd.get("min"), "max": cmd.get("max"),
+                         "period": cmd.get("period"), "assist": cmd.get("assist"),
+                         "source": cmd.get("source", "clinician")}}.get(cmd["cmd"])
+        if line is None:
+            return {"ok": 0, "error": "unknown command"}
+        while not self.replies.empty():
+            self.replies.get_nowait()
+        self.sock.sendall((json.dumps(line) + "\n").encode())
+        try:
+            return self.replies.get(timeout=2.0)
+        except queue.Empty:
+            return {"ok": 0, "error": "no reply from target"}
+
+
+class SimSource:
+    """Runs tools/hostsim (same C safety code, no QNX) in lockstep, paced in real time."""
+
+    def __init__(self, hub, exe):
+        self.hub = hub
+        self.label = "HOST SIMULATION (not QNX)"
+        self.p = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        self.lock = threading.Lock()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _ask(self, line):
+        with self.lock:
+            self.p.stdin.write(line + "\n")
+            self.p.stdin.flush()
+            return json.loads(self.p.stdout.readline())
+
+    def _run(self):
+        self.hub.event("link", "Running host simulation (same safety code, no real-time OS)")
+        nxt = time.perf_counter()
+        while True:
+            st = self._ask("step 20")
+            self.hub.on_status(st)
+            nxt += 0.020
+            time.sleep(max(0.0, nxt - time.perf_counter()))
+
+    def command(self, cmd):
+        c = cmd["cmd"]
+        if c == "spasm":
+            return self._ask(f"spasm {cmd.get('nm', 0.9)} {cmd.get('s', 0.5)}")
+        if c in ("reset", "freeze", "unfreeze", "kill"):
+            return self._ask(c)
+        if c == "plan":
+            ai_flag = 1 if cmd.get("source") == "ai" else 0
+            return self._ask(f"plan {cmd['min']} {cmd['max']} {cmd['period']} {cmd['assist']} {ai_flag}")
+        return {"ok": 0, "error": "unknown command"}
+
+
+def make_handler(hub, src):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _json(self, obj, code=200):
+            body = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/events":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                q = hub.subscribe()
+                try:
+                    self.wfile.write(f"data: {json.dumps({'kind': 'hello', 'data': {'source': src.label, 'events': hub.events[-50:]}})}\n\n".encode())
+                    while True:
+                        self.wfile.write(f"data: {q.get()}\n\n".encode())
+                        self.wfile.flush()
+                except OSError:
+                    pass
+                finally:
+                    hub.unsubscribe(q)
+                return
+            name = "index.html" if self.path in ("/", "/index.html") else self.path.lstrip("/")
+            f = (STATIC / name).resolve()
+            if STATIC not in f.parents and f != STATIC / "index.html" or not f.is_file():
+                self.send_error(404)
+                return
+            ctype = {"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}.get(f.suffix[1:], "application/octet-stream")
+            body = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                req = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                return self._json({"error": "bad json"}, 400)
+
+            if self.path == "/api/cmd":
+                rep = src.command(req)
+                labels = {"spasm": "Fault injected: spasm", "freeze": "Fault injected: encoder freeze",
+                          "unfreeze": "Encoder restored", "kill": "Controller process killed",
+                          "reset": "Clinician reset " + ("accepted" if rep.get("ok") else "REFUSED (hand not calm or out of range)")}
+                if req.get("cmd") in labels:
+                    hub.event(req["cmd"], labels[req["cmd"]])
+                if req.get("cmd") == "plan":
+                    who = "AI" if req.get("source") == "ai" else "Clinician"
+                    ok = rep.get("accepted")
+                    hub.event("plan_" + ("ok" if ok else "rejected"),
+                              f"{who} plan {req['min']:.2f}-{req['max']:.2f} rad, {req['period']} s, assist {req['assist']}: "
+                              + ("accepted by QNX supervisor" if ok else "REJECTED by QNX supervisor (outside clinician limits)"),
+                              extra={"source": who.lower()})
+                return self._json(rep)
+
+            if self.path == "/api/ai-plan":
+                st = hub.latest or {}
+                proposal = ai.propose_plan(st, hub.events, unsafe=bool(req.get("unsafe")))
+                cmd = {"cmd": "plan", "source": "ai", **{k: proposal[k] for k in ("min", "max", "period", "assist")}}
+                rep = src.command(cmd)
+                ok = rep.get("accepted")
+                hub.event("plan_" + ("ok" if ok else "rejected"),
+                          f"AI proposed {proposal['min']:.2f}-{proposal['max']:.2f} rad, assist {proposal['assist']}: "
+                          + ("accepted by QNX supervisor" if ok else "REJECTED by QNX supervisor (outside clinician limits)"),
+                          extra={"source": "ai", "why": proposal.get("why", ""), "engine": proposal.get("engine")})
+                return self._json({"proposal": proposal, "reply": rep})
+
+            if self.path == "/api/report":
+                path = hub.save()
+                report = ai.session_report(hub.latest or {}, hub.events, hub.samples)
+                (path.with_suffix(".md")).write_text(report["markdown"])
+                return self._json(report)
+
+            self._json({"error": "not found"}, 404)
+
+    return H
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--target", help="host:port of rg-telemetry (e.g. 127.0.0.1:7070 with QEMU port forward)")
+    ap.add_argument("--ssh", help="user@ip of the QNX target, used only to kill the controller in demos")
+    ap.add_argument("--sim", action="store_true", help="use the host simulator instead of a QNX target")
+    ap.add_argument("--port", type=int, default=8080)
+    a = ap.parse_args()
+
+    hub = Hub()
+    if a.sim:
+        exe = ROOT / "build" / "host" / ("hostsim.exe" if os.name == "nt" else "hostsim")
+        if not exe.exists():
+            sys.exit(f"build the simulator first: gcc -std=c99 -O2 -o {exe} tools/hostsim.c src/common/*.c -lm")
+        src = SimSource(hub, exe)
+    elif a.target:
+        host, port = a.target.rsplit(":", 1)
+        src = TargetSource(hub, (host, int(port)), a.ssh)
+    else:
+        sys.exit("use --target host:port or --sim")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(hub, src))
+    print(f"RehabGuard dashboard: http://localhost:{a.port}  ({src.label})")
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

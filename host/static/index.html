@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RehabGuard · therapist console</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 5 7v8c0 7 4.7 12 11 14 6.3-2 11-7 11-14V7L16 3Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M10.5 16.5 14.5 20.5 22 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div>
+      <h1>RehabGuard</h1>
+      <p>Finger exoskeleton · patient demo-01 · right index MCP</p>
+    </div>
+  </div>
+  <div class="src" id="src">connecting…</div>
+  <div class="state" id="state" role="status" aria-live="assertive">—</div>
+</header>
+
+<main class="grid">
+  <section class="card joint">
+    <header><h2>Joint</h2><span class="hint">0° = straight finger</span></header>
+    <canvas id="gauge" width="520" height="330" aria-label="Joint angle gauge"></canvas>
+    <dl class="readout">
+      <div><dt>Angle</dt><dd id="r-angle">–</dd></div>
+      <div><dt>Velocity</dt><dd id="r-vel">–</dd></div>
+      <div><dt>Patient effort</dt><dd id="r-pat">–</dd></div>
+      <div><dt>Motor torque</dt><dd id="r-tq">–</dd></div>
+    </dl>
+  </section>
+
+  <section class="card trace">
+    <header><h2>Last 10 seconds</h2>
+      <span class="legend"><i class="l-plan"></i>prescribed range <i class="l-angle"></i>angle <i class="l-tq"></i>motor torque <i class="l-stop"></i>stopped</span>
+    </header>
+    <canvas id="chart" width="900" height="300" aria-label="Angle and torque over time"></canvas>
+  </section>
+
+  <section class="card safety">
+    <header><h2>Safety supervisor</h2><span class="hint">runs on QNX, checks every motor command</span></header>
+    <div class="big">
+      <div><span id="s-req">–</span><label>commands checked</label></div>
+      <div><span id="s-jit">–</span><label>worst tick jitter</label></div>
+    </div>
+    <table class="rules">
+      <thead><tr><th>Rule</th><th>Action</th><th>Times</th></tr></thead>
+      <tbody id="rules"></tbody>
+    </table>
+    <p class="limits" id="limits"></p>
+  </section>
+
+  <section class="card controls">
+    <header><h2>Therapist</h2></header>
+    <button class="primary" id="b-reset">Reset and resume</button>
+    <p class="note" id="reset-note">Reset is only accepted when the hand is calm and inside its range.</p>
+
+    <h3>AI assistant <small>proposes, never commands</small></h3>
+    <div class="row">
+      <button id="b-ai">Suggest next plan</button>
+      <button id="b-report">Session report</button>
+    </div>
+
+    <h3>Fault injection <small>demo only</small></h3>
+    <div class="row">
+      <button class="warn" id="b-spasm">Spasm</button>
+      <button class="warn" id="b-freeze">Encoder freeze</button>
+      <button id="b-unfreeze">Restore encoder</button>
+    </div>
+    <div class="row">
+      <button class="warn" id="b-kill">Kill controller</button>
+      <button class="warn" id="b-redteam">Unsafe AI plan</button>
+    </div>
+  </section>
+
+  <section class="card log">
+    <header><h2>Event log</h2></header>
+    <ol id="events"></ol>
+  </section>
+
+  <section class="card report" id="report-card" hidden>
+    <header><h2>Session report</h2><span class="hint" id="report-engine"></span></header>
+    <div id="report"></div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

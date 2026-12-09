@@ -1,0 +1,113 @@
+:root {
+  --bg: #f4f5f2;
+  --card: #ffffff;
+  --ink: #17211c;
+  --muted: #5d6a63;
+  --line: #dfe3dd;
+  --ok: #0f6b5c;
+  --ok-soft: #e3f1ec;
+  --warn: #9a5b00;
+  --warn-soft: #fdf1dc;
+  --stop: #b42318;
+  --stop-soft: #fde8e6;
+  --plan: #c9dfd6;
+  --angle: #17211c;
+  --torque: #3b6fb6;
+  --radius: 10px;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1, h2, h3 { margin: 0; font-weight: 600; }
+
+.top {
+  display: grid; grid-template-columns: 1fr auto auto; gap: 16px; align-items: center;
+  padding: 14px 24px; background: var(--card); border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 2;
+}
+.brand { display: flex; gap: 12px; align-items: center; }
+.brand svg { width: 30px; height: 30px; color: var(--ok); }
+.brand h1 { font-size: 19px; letter-spacing: -0.01em; }
+.brand p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.src { font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.src.qnx { color: var(--ok); border-color: var(--ok); }
+.src.sim { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+.state { font-weight: 700; font-size: 15px; padding: 8px 16px; border-radius: 8px; min-width: 260px; text-align: center; }
+.state.run { background: var(--ok-soft); color: var(--ok); }
+.state.stop { background: var(--stop); color: #fff; }
+.state.down { background: var(--line); color: var(--muted); }
+
+.grid {
+  display: grid; gap: 16px; padding: 16px 24px 32px;
+  grid-template-columns: minmax(360px, 1fr) minmax(480px, 1.6fr) minmax(300px, 0.95fr);
+  grid-template-areas:
+    "joint trace controls"
+    "safety log controls"
+    "report report report";
+}
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; min-width: 0; }
+.card > header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.hint { font-size: 12px; color: var(--muted); }
+.joint { grid-area: joint; } .trace { grid-area: trace; } .safety { grid-area: safety; }
+.controls { grid-area: controls; } .log { grid-area: log; } .report { grid-area: report; }
+canvas { width: 100%; height: auto; display: block; }
+
+.readout { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0 0; }
+.readout div { border-top: 1px solid var(--line); padding-top: 8px; }
+.readout dt { font-size: 11px; color: var(--muted); }
+.readout dd { margin: 2px 0 0; font-size: 18px; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+.legend { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 14px; height: 8px; border-radius: 2px; margin-left: 8px; }
+.l-plan { background: var(--plan); } .l-angle { background: var(--angle); height: 3px !important; }
+.l-tq { background: var(--torque); height: 3px !important; } .l-stop { background: var(--stop-soft); border: 1px solid var(--stop); }
+
+.big { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.big span { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; display: block; }
+.big label { font-size: 12px; color: var(--muted); }
+.rules { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rules th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.rules td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.rules td:last-child, .rules th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.rules tr.hit td { color: var(--stop); font-weight: 600; }
+.rules tr.soft.hit td { color: var(--warn); }
+.limits { font-size: 12px; color: var(--muted); margin: 10px 0 0; line-height: 1.5; }
+
+.controls h3 { font-size: 13px; margin: 18px 0 8px; }
+.controls h3 small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+button {
+  font: inherit; font-size: 14px; font-weight: 600; padding: 9px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink);
+}
+button:hover { border-color: var(--ink); }
+button:focus-visible { outline: 3px solid var(--torque); outline-offset: 2px; }
+button:disabled { opacity: 0.5; cursor: progress; }
+button.primary { width: 100%; padding: 13px; font-size: 15px; background: var(--ok); border-color: var(--ok); color: #fff; }
+button.primary:hover { background: #0b574a; }
+button.warn { color: var(--warn); border-color: #ecd3a8; }
+button.warn:hover { border-color: var(--warn); }
+.note { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.note.bad { color: var(--stop); font-weight: 600; }
+
+.log ol { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; font-size: 13px; }
+.log li { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.log time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.log li.estop span { color: var(--stop); font-weight: 600; }
+.log li.plan_rejected span { color: var(--stop); }
+.log li.plan_ok span, .log li.resume span { color: var(--ok); }
+.log li .why { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+#report { font-size: 14px; line-height: 1.55; max-width: 80ch; }
+#report h4 { margin: 12px 0 4px; font-size: 14px; }
+
+@media (max-width: 1200px) {
+  .grid { grid-template-columns: 1fr 1fr; grid-template-areas: "joint controls" "trace trace" "safety log" "report report"; }
+}
+@media (max-width: 760px) {
+  .grid { grid-template-columns: 1fr; grid-template-areas: "joint" "controls" "trace" "safety" "log" "report"; }
+  .top { grid-template-columns: 1fr; }
+}

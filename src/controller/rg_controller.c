@@ -1,0 +1,142 @@
+/*
+ * rg-controller: the exercise controller. Runs a 1 kHz loop driven by a QNX
+ * timer pulse, computes an assist-as-needed torque, and asks the supervisor
+ * to apply it with a synchronous MsgSend. It never touches the motor itself.
+ *
+ * It can crash or hang (try `slay rg-controller`): the supervisor's watchdog
+ * cuts torque within 5 ms, and SLM restarts this process (qnx/slm).
+ */
+#include <errno.h>
+#include <math.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/dispatch.h>
+#include <sys/neutrino.h>
+
+#include "../common/model.h"
+#include "../common/rg_proto.h"
+
+#define PERIOD_US 1000
+
+static uint64_t now_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static int connect_supervisor(void)
+{
+    for (;;) {
+        int coid = name_open(RG_SUPERVISOR_NAME, 0);
+        if (coid != -1) return coid;
+        usleep(50000);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    int prio = 50, opt;
+    while ((opt = getopt(argc, argv, "p:")) != -1)
+        if (opt == 'p') prio = atoi(optarg);
+
+    struct sched_param sp = { .sched_priority = prio };
+    pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+
+    rg_sample_t sample_init;
+    memset(&sample_init, 0, sizeof sample_init);
+    sample_init.sensor_ok = 1;
+    sample_init.angle_rad = 0.35;
+
+    int chid = ChannelCreate(_NTO_CHF_PRIVATE);
+    int self_coid = ConnectAttach(0, 0, chid, _NTO_SIDE_CHANNEL, 0);
+    struct sigevent ev;
+    SIGEV_PULSE_INIT(&ev, self_coid, prio, RG_PULSE_TICK, 0);
+    timer_t timer;
+    if (timer_create(CLOCK_MONOTONIC, &ev, &timer) == -1) { perror("timer_create"); return 1; }
+
+    int sup = connect_supervisor();
+    /* fresh start (also after an SLM restart): begin from the current hand position */
+    {
+        rg_torque_req_t probe; rg_torque_rep_t r0;
+        memset(&probe, 0, sizeof probe);
+        probe.hdr.type = RG_MSG_TORQUE_REQ;
+        if (MsgSend(sup, &probe, sizeof probe, &r0, sizeof r0) == 0)
+            sample_init = r0.sample;
+    }
+    fprintf(stderr, "rg-controller: connected to supervisor, 1 kHz loop at prio %d\n", prio);
+
+    rg_ctrl_t ctrl;
+    rg_ctrl_init(&ctrl);
+    rg_ctrl_restart(&ctrl, sample_init.angle_rad);
+    rg_plan_t plan = rg_plan_default(), pending = plan;
+    uint32_t plan_gen = 0;
+    rg_sample_t sample = sample_init;
+
+    struct itimerspec its = { { 0, PERIOD_US * 1000 }, { 0, PERIOD_US * 1000 } };
+    timer_settime(timer, 0, &its, NULL);
+
+    rg_torque_req_t req;
+    rg_torque_rep_t rep;
+    memset(&req, 0, sizeof req);
+    req.hdr.type = RG_MSG_TORQUE_REQ;
+
+    uint64_t last = 0, worst_late_us = 0, n = 0;
+    struct _pulse pulse;
+    for (;;) {
+        if (MsgReceivePulse(chid, &pulse, sizeof pulse, NULL) == -1) continue;
+        if (pulse.code != RG_PULSE_TICK) continue;
+
+        uint64_t t = now_ns();
+        if (last) {
+            uint64_t p = (t - last) / 1000u;
+            uint64_t late = p > PERIOD_US ? p - PERIOD_US : 0;
+            if (late > worst_late_us) worst_late_us = late;
+        }
+        last = t;
+
+        /* New plans only start at a cycle boundary (hand fully extended),
+         * so a plan change never makes the target jump. */
+        double phase = ctrl.t_s / plan.period_s;
+        if (plan_gen && memcmp(&pending, &plan, sizeof plan) != 0 &&
+            (phase - (double)(long)phase) < (PERIOD_US / 1e6) / plan.period_s) {
+            plan = pending;
+            rg_ctrl_restart(&ctrl, sample.angle_rad);
+        }
+
+        req.torque_nm = rg_ctrl_step(&ctrl, &plan, &sample, PERIOD_US / 1e6);
+        req.ctrl_t_ns = t;
+        req.hdr.seq++;
+
+        if (MsgSend(sup, &req, sizeof req, &rep, sizeof rep) == -1) {
+            /* supervisor gone: the drive's own timeout zeroes torque; reconnect */
+            fprintf(stderr, "rg-controller: supervisor lost (%s), reconnecting\n", strerror(errno));
+            name_close(sup);
+            sup = connect_supervisor();
+            continue;
+        }
+        sample = rep.sample;
+        if (rep.verdict == RG_ESTOP) {
+            /* Stopped: rewind the exercise so that after a clinician reset it
+             * restarts gently from the extended position instead of jumping. */
+            rg_ctrl_restart(&ctrl, sample.angle_rad);
+            plan = pending;
+        }
+        if (rep.plan_gen != plan_gen) {
+            pending = rep.plan;
+            if (plan_gen == 0) plan = pending;     /* first plan applies immediately */
+            plan_gen = rep.plan_gen;
+        }
+
+        if (++n % 5000 == 0)
+            fprintf(stderr, "rg-controller: %llu cycles, rms err %.3f rad, worst late %llu us\n",
+                    (unsigned long long)n,
+                    ctrl.n ? sqrt(ctrl.rms_err_acc / (double)ctrl.n) : 0.0,
+                    (unsigned long long)worst_late_us);
+    }
+}

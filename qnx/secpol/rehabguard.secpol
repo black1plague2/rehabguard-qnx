@@ -1,0 +1,40 @@
+# RehabGuard security policy (QNX 8.0 secpol). Least privilege per process.
+# Compile with: secpolcompile -o rehabguard.bin rehabguard.secpol
+# Key property: ONLY rg_supervisor_t may open /dev/rehab/joint0 for writing,
+# so neither the controller nor the network-facing telemetry (nor the AI behind it)
+# can ever drive the motor directly.
+# NOTE: rule syntax validated against the QNX 8.0 security policy guide on build day; see docs/SETUP.md.
+
+type rg_plant_t;
+type rg_supervisor_t;
+type rg_controller_t;
+type rg_telemetry_t;
+
+# The plant owns the device path and needs a high-priority physics thread.
+allow rg_plant_t self:ability {
+    pathspace:/dev/rehab/joint0
+    priority:1-63
+    public_channel
+};
+
+# Supervisor: register its name, run at high priority, drive the actuator.
+allow rg_supervisor_t self:ability {
+    pathspace:/dev/name/local/rehabguard_supervisor
+    priority:1-60
+    timer
+    public_channel
+};
+allow_attach rg_supervisor_t /dev/rehab/joint0 rw;
+
+# Controller: timer + priority only; it can talk to the supervisor and nothing else.
+allow rg_controller_t self:ability {
+    priority:1-50
+    timer
+};
+allow_attach rg_controller_t /dev/rehab/joint0 none;
+
+# Telemetry: network, low priority, read-only view of the joint.
+allow rg_telemetry_t self:ability {
+    priority:1-10
+};
+allow_attach rg_telemetry_t /dev/rehab/joint0 r;

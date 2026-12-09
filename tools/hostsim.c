@@ -1,0 +1,95 @@
+/*
+ * hostsim: runs the SAME safety + model code as the QNX build, in one process,
+ * for developing the dashboard without a target. It is NOT the product: no
+ * real-time guarantees, no message passing, no SLM. The dashboard marks data
+ * from it as "SIMULATION (host)".
+ *
+ * Lockstep protocol on stdin/stdout, one line each:
+ *   step <ms>                      -> advance <ms> at 1 kHz, print one status JSON line
+ *   reset | spasm <nm> <s> | freeze | unfreeze | kill | plan <min> <max> <period> <assist> <ai0/1>
+ *                                  -> print one event JSON line
+ */
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "../src/common/model.h"
+#include "../src/common/safety.h"
+
+int main(void)
+{
+    rg_plant_t pl; rg_ctrl_t c; rg_safety_state_t S;
+    rg_limits_t L = rg_limits_default();
+    rg_plan_t plan = rg_plan_default();
+    unsigned plan_gen = 1;
+    rg_plant_init(&pl); rg_ctrl_init(&c); rg_safety_init(&S);
+    uint64_t t_ns = 0, requests = 0, wd_trips = 0;
+    int ctrl_dead_ms = 0;               /* simulates a killed controller being restarted */
+    rg_decision_t last = { RG_PASS, RG_REASON_NONE, 0.0 };
+    rg_sample_t s;
+    char line[256];
+
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    while (fgets(line, sizeof line, stdin)) {
+        int ms; double a, b, p, g; int ai;
+        if (sscanf(line, "step %d", &ms) == 1) {
+            for (int i = 0; i < ms; i++) {
+                t_ns += 1000000u;
+                rg_plant_sample(&pl, t_ns, &s);
+                if (ctrl_dead_ms > 0) {
+                    ctrl_dead_ms--;
+                    if (rg_safety_watchdog(&S, &L, t_ns)) wd_trips++;
+                    if (S.estop_latched) pl.motor_nm = 0.0;
+                } else {
+                    double req = rg_ctrl_step(&c, &plan, &s, 0.001);
+                    last = rg_safety_check(&S, &L, &s, req, t_ns);
+                    if (last.verdict == RG_ESTOP) rg_ctrl_restart(&c, s.angle_rad);
+                    pl.motor_nm = last.torque_nm;
+                    requests++;
+                }
+                rg_plant_step(&pl, 0.001);
+            }
+            printf("{\"t\":%llu,\"angle\":%.4f,\"vel\":%.4f,\"patient\":%.4f,\"torque\":%.4f,\"sensor_ok\":%d,"
+                   "\"estop\":%d,\"estop_reason\":\"%s\",\"verdict\":\"%s\",\"reason\":\"%s\","
+                   "\"plan\":{\"min\":%.3f,\"max\":%.3f,\"period\":%.2f,\"assist\":%.2f,\"gen\":%u},"
+                   "\"limits\":{\"rom_min\":%.3f,\"rom_max\":%.3f,\"margin\":%.3f,\"torque\":%.2f,\"vel\":%.2f,\"spasm\":%.2f},"
+                   "\"requests\":%llu,\"watchdog_trips\":%llu,\"controller\":\"%s\",\"source\":\"hostsim\",\"counts\":{",
+                   (unsigned long long)(t_ns / 1000000u), s.angle_rad, s.vel_rad_s, s.interact_nm, pl.motor_nm,
+                   s.sensor_ok, S.estop_latched, rg_reason_name(S.estop_reason),
+                   rg_verdict_name(last.verdict), rg_reason_name(last.reason),
+                   plan.target_min_rad, plan.target_max_rad, plan.period_s, plan.assist_gain, plan_gen,
+                   L.rom_min_rad, L.rom_max_rad, L.rom_margin_rad, L.max_torque_nm, L.max_vel_rad_s, L.spasm_nm,
+                   (unsigned long long)requests, (unsigned long long)wd_trips,
+                   ctrl_dead_ms > 0 ? "restarting" : "running");
+            for (int i = 1; i < RG_REASON_COUNT; i++)
+                printf("%s\"%s\":%u", i > 1 ? "," : "", rg_reason_name((rg_reason_t)i), S.counts[i]);
+            printf("}}\n");
+        } else if (strncmp(line, "reset", 5) == 0) {
+            rg_plant_sample(&pl, t_ns, &s);
+            int rc = rg_safety_reset(&S, &L, &s, t_ns);
+            printf("{\"event\":\"reset\",\"ok\":%d}\n", rc == 0);
+        } else if (sscanf(line, "spasm %lf %lf", &a, &b) == 2) {
+            rg_plant_inject_spasm(&pl, a, b);
+            printf("{\"event\":\"inject\",\"ok\":1}\n");
+        } else if (strncmp(line, "unfreeze", 8) == 0) {
+            rg_plant_inject_sensor_freeze(&pl, 0);
+            printf("{\"event\":\"inject\",\"ok\":1}\n");
+        } else if (strncmp(line, "freeze", 6) == 0) {
+            rg_plant_inject_sensor_freeze(&pl, 1);
+            printf("{\"event\":\"inject\",\"ok\":1}\n");
+        } else if (strncmp(line, "kill", 4) == 0) {
+            ctrl_dead_ms = 1500;        /* SLM restart takes ~1.5 s in the sim */
+            rg_ctrl_init(&c);
+            rg_ctrl_restart(&c, pl.angle_rad);
+            printf("{\"event\":\"kill\",\"ok\":1}\n");
+        } else if (sscanf(line, "plan %lf %lf %lf %lf %d", &a, &b, &p, &g, &ai) == 5) {
+            rg_plan_t np = { a, b, p, g };
+            int ok = rg_plan_valid(&np, &L) == 0;
+            if (ok) { plan = np; plan_gen++; }
+            printf("{\"event\":\"plan\",\"accepted\":%d,\"source\":\"%s\"}\n", ok, ai ? "ai" : "clinician");
+        } else {
+            printf("{\"event\":\"error\",\"msg\":\"unknown command\"}\n");
+        }
+        fflush(stdout);   /* Windows CRT treats _IOLBF as full buffering */
+    }
+    return 0;
+}

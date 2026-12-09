@@ -1,0 +1,47 @@
+# RehabGuard build.
+#   make                      -> QNX 8.0 x86_64 binaries (QEMU), needs `source ~/qnx800/qnxsdp-env.sh`
+#   make ARCH=aarch64le       -> QNX 8.0 for Raspberry Pi 5
+#   make test-host            -> unit tests on the build host with gcc/clang
+#   make test-qnx             -> unit tests built for QNX (run them on the target)
+
+ARCH    ?= x86_64
+CC      := qcc
+CFLAGS  := -Vgcc_nto$(ARCH) -std=gnu11 -O2 -Wall -Wextra -D_QNX_SOURCE
+LDLIBS  := -lm
+OUT     := build/$(ARCH)
+COMMON  := src/common/safety.c src/common/model.c
+HDRS    := $(wildcard src/common/*.h)
+
+BINS := $(OUT)/rg-plant $(OUT)/rg-supervisor $(OUT)/rg-controller $(OUT)/rg-telemetry
+
+all: $(BINS)
+
+$(OUT):
+	mkdir -p $@
+
+$(OUT)/rg-plant: src/plant/rg_plant.c $(COMMON) $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ src/plant/rg_plant.c $(COMMON) $(LDLIBS)
+
+$(OUT)/rg-supervisor: src/supervisor/rg_supervisor.c $(COMMON) $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ src/supervisor/rg_supervisor.c $(COMMON) $(LDLIBS)
+
+$(OUT)/rg-controller: src/controller/rg_controller.c $(COMMON) $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ src/controller/rg_controller.c $(COMMON) $(LDLIBS)
+
+$(OUT)/rg-telemetry: src/telemetry/rg_telemetry.c $(COMMON) $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ src/telemetry/rg_telemetry.c $(COMMON) $(LDLIBS) -lsocket
+
+test-qnx: $(OUT)/rg-tests
+$(OUT)/rg-tests: tests/test_safety.c $(COMMON) $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ tests/test_safety.c $(COMMON) $(LDLIBS)
+
+HOSTCC ?= gcc
+test-host:
+	mkdir -p build/host
+	$(HOSTCC) -std=c99 -O2 -Wall -Wextra -o build/host/rg-tests tests/test_safety.c $(COMMON) -lm
+	./build/host/rg-tests
+
+clean:
+	rm -rf build
+
+.PHONY: all clean test-host test-qnx
