@@ -262,6 +262,12 @@ rg_decision_t rg_safety_check(rg_safety_state_t *s, const rg_limits_t *prescript
     return d;
 }
 
+void rg_safety_trip(rg_safety_state_t *s, const rg_limits_t *l, rg_reason_t why, uint64_t now_ns)
+{
+    if (why <= RG_REASON_NONE || why >= RG_REASON_COUNT) why = RG_REASON_BAD_REQUEST;
+    (void)latch(s, why, now_ns, l);
+}
+
 int rg_safety_watchdog(rg_safety_state_t *s, const rg_limits_t *l, uint64_t now_ns)
 {
     if (s->estop_latched || s->last_request_ns == 0)

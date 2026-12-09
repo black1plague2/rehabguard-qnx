@@ -1,19 +1,35 @@
 #!/bin/sh
 # Start RehabGuard on the QNX target.
-# Preferred: under SLM (System Launch and Monitor), which restarts the controller if it dies.
-# Fallback: plain launch with explicit priorities (no automatic restart).
+#
+# Each process starts as root, does its privileged set-up, then drops to its own user:
+#   rg-supervisor uid 1101 (the only writer of /dev/rehab/joint0)
+#   rg-controller uid 1102 (may only send torque requests)
+#   rg-telemetry  uid 1103 (may only send commands; cannot drive the motor)
+#
+# Settings (environment variables):
+#   RG_TEST=1            allow fault injection (demo and tests only; off by default)
+#   RG_WATCHDOG_US=5000  controller watchdog. On QEMU use 20000: an emulator is not real time.
+#   RG_PEER=10.0.2.2     the one remote address allowed to connect to telemetry (default: none)
+#   RG_SLM=0             skip SLM and use the plain launcher below
 D=/data/rehabguard
+SUP_UID=1101; CTL_UID=1102; TEL_UID=1103
+WD=${RG_WATCHDOG_US:-5000}
+TEST=""; [ "${RG_TEST:-0}" = "1" ] && TEST="-T"
+PEER=""; [ -n "$RG_PEER" ] && PEER="-a $RG_PEER"
+
 slay -f rg-telemetry rg-controller rg-supervisor rg-plant 2>/dev/null
 
-if command -v slm >/dev/null 2>&1; then
-    echo "starting under SLM"
-    slm -V $D/etc/rehabguard-slm.xml &
+if [ "${RG_SLM:-1}" = "1" ] && command -v slm >/dev/null 2>&1; then
+    echo "starting under SLM (watchdog ${WD} us${TEST:+, TEST MODE})"
+    sed -e "s/@WD@/$WD/" -e "s/@TEST@/$TEST/" -e "s/@PEER@/$PEER/" \
+        $D/etc/rehabguard-slm.xml > /tmp/rehabguard-slm.xml
+    slm -V /tmp/rehabguard-slm.xml &
 else
-    echo "slm not found: starting without automatic restart"
-    on -p 63 $D/bin/rg-plant -p 63 &
+    echo "starting without SLM (watchdog ${WD} us${TEST:+, TEST MODE}); a shell loop restarts the controller"
+    on -p 63 $D/bin/rg-plant -p 63 -u $SUP_UID &
     waitfor /dev/rehab/joint0 5
-    on -p 60 $D/bin/rg-supervisor -p 60 &
+    on -p 60 $D/bin/rg-supervisor -p 60 -w $WD -U $SUP_UID -c $CTL_UID -m $TEL_UID $TEST &
     waitfor /dev/name/local/rehabguard_supervisor 5
-    on -p 50 $D/bin/rg-controller -p 50 &
-    on -p 10 $D/bin/rg-telemetry -p 10 &
+    ( while true; do on -p 50 $D/bin/rg-controller -p 50 -U $CTL_UID; echo "rg-controller exited, restarting"; sleep 1; done ) &
+    on -p 10 $D/bin/rg-telemetry -p 10 -U $TEL_UID $PEER &
 fi

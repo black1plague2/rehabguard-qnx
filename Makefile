@@ -23,7 +23,7 @@ $(OUT)/rg-plant: src/plant/rg_plant.c $(COMMON) $(HDRS) | $(OUT)
 	$(CC) $(CFLAGS) -o $@ src/plant/rg_plant.c $(COMMON) $(LDLIBS)
 
 $(OUT)/rg-supervisor: src/supervisor/rg_supervisor.c $(COMMON) $(HDRS) | $(OUT)
-	$(CC) $(CFLAGS) -o $@ src/supervisor/rg_supervisor.c $(COMMON) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ src/supervisor/rg_supervisor.c $(COMMON) $(LDLIBS) -lslog2
 
 $(OUT)/rg-controller: src/controller/rg_controller.c $(COMMON) $(HDRS) | $(OUT)
 	$(CC) $(CFLAGS) -o $@ src/controller/rg_controller.c $(COMMON) $(LDLIBS)

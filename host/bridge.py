@@ -313,7 +313,7 @@ def make_handler(hub, src):
                     ok = rep.get("accepted")
                     hub.event("plan_" + ("ok" if ok else "rejected"),
                               f"{who} limits: range to {req['rom_max']:.2f} rad, torque {req['torque']:.2f} Nm: "
-                              + ("accepted (stricter)" if ok else "REJECTED by QNX supervisor (AI may only tighten)"),
+                              + ("accepted (stricter)" if ok else "REJECTED by QNX supervisor (limits may only tighten at run time)"),
                               extra={"source": who.lower()})
                 return self._json(rep)
 

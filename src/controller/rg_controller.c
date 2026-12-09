@@ -5,6 +5,10 @@
  *
  * It can crash or hang (try `slay rg-controller`): the supervisor's watchdog
  * cuts torque within 5 ms, and SLM restarts this process (qnx/slm).
+ *
+ * Options: -p prio (default 50), -t period_us (default 1000; use a longer
+ * period on an emulator, together with the supervisor -w option), -U uid (drop
+ * root after set-up).
  */
 #include <errno.h>
 #include <math.h>
@@ -20,8 +24,9 @@
 
 #include "../common/model.h"
 #include "../common/rg_proto.h"
+#include "../common/rg_priv.h"
 
-#define PERIOD_US 1000
+static long period_us = 1000;
 
 static uint64_t now_ns(void)
 {
@@ -42,11 +47,21 @@ static int connect_supervisor(void)
 int main(int argc, char **argv)
 {
     int prio = 50, opt;
-    while ((opt = getopt(argc, argv, "p:")) != -1)
+    long run_uid = -1;
+    while ((opt = getopt(argc, argv, "p:t:U:")) != -1) {
+        if (opt == 'U') run_uid = atol(optarg);
         if (opt == 'p') prio = atoi(optarg);
+        if (opt == 't') period_us = atol(optarg);
+    }
+    if (prio < 1 || prio > 254 || period_us < 200 || period_us > 20000) {
+        fprintf(stderr, "usage: rg-controller [-p prio 1..254] [-t period_us 200..20000]\n");
+        return 2;
+    }
+    const double dt = period_us / 1e6;
 
     struct sched_param sp = { .sched_priority = prio };
-    pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    int rc = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    if (rc != EOK) { fprintf(stderr, "rg-controller: cannot set priority %d: %s\n", prio, strerror(rc)); return 1; }
 
     rg_sample_t sample_init;
     memset(&sample_init, 0, sizeof sample_init);
@@ -61,15 +76,15 @@ int main(int argc, char **argv)
     if (timer_create(CLOCK_MONOTONIC, &ev, &timer) == -1) { perror("timer_create"); return 1; }
 
     int sup = connect_supervisor();
-    /* fresh start (also after an SLM restart): begin from the current hand position */
+    /* Fresh start (also after an SLM restart): begin from the current hand position.
+     * GET_STATUS is read-only, so this probe does not arm the supervisor's watchdog. */
     {
-        rg_torque_req_t probe; rg_torque_rep_t r0;
-        memset(&probe, 0, sizeof probe);
-        probe.hdr.type = RG_MSG_TORQUE_REQ;
-        if (MsgSend(sup, &probe, sizeof probe, &r0, sizeof r0) == 0)
-            sample_init = r0.sample;
+        rg_simple_req_t probe = { { RG_MSG_GET_STATUS, 0, 0 } };
+        rg_status_t s0;
+        if (MsgSend(sup, &probe, sizeof probe, &s0, sizeof s0) == 0)
+            sample_init = s0.sample;
     }
-    fprintf(stderr, "rg-controller: connected to supervisor, 1 kHz loop at prio %d\n", prio);
+    fprintf(stderr, "rg-controller: connected to supervisor, %ld us loop at prio %d\n", period_us, prio);
 
     rg_ctrl_t ctrl;
     rg_ctrl_init(&ctrl);
@@ -78,7 +93,9 @@ int main(int argc, char **argv)
     uint32_t plan_gen = 0;
     rg_sample_t sample = sample_init;
 
-    struct itimerspec its = { { 0, PERIOD_US * 1000 }, { 0, PERIOD_US * 1000 } };
+    if (rg_drop_privileges(run_uid) != 0) { perror("rg-controller: dropping privileges"); return 1; }
+
+    struct itimerspec its = { { 0, period_us * 1000 }, { 0, period_us * 1000 } };
     timer_settime(timer, 0, &its, NULL);
 
     rg_torque_req_t req;
@@ -95,7 +112,7 @@ int main(int argc, char **argv)
         uint64_t t = now_ns();
         if (last) {
             uint64_t p = (t - last) / 1000u;
-            uint64_t late = p > PERIOD_US ? p - PERIOD_US : 0;
+            uint64_t late = p > (uint64_t)period_us ? p - (uint64_t)period_us : 0;
             if (late > worst_late_us) worst_late_us = late;
         }
         last = t;
@@ -104,16 +121,20 @@ int main(int argc, char **argv)
          * so a plan change never makes the target jump. */
         double phase = ctrl.t_s / plan.period_s;
         if (plan_gen && memcmp(&pending, &plan, sizeof plan) != 0 &&
-            (phase - (double)(long)phase) < (PERIOD_US / 1e6) / plan.period_s) {
+            (phase - (double)(long)phase) < dt / plan.period_s) {
             plan = pending;
             rg_ctrl_restart(&ctrl, sample.angle_rad);
         }
 
-        req.torque_nm = rg_ctrl_step(&ctrl, &plan, &sample, PERIOD_US / 1e6);
+        req.torque_nm = rg_ctrl_step(&ctrl, &plan, &sample, dt);
         req.ctrl_t_ns = t;
         req.hdr.seq++;
 
+        /* bounded: a stuck supervisor must not freeze this loop (the drive times out on its own) */
+        uint64_t to = (uint64_t)period_us * 2000u;
+        TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &to, NULL);
         if (MsgSend(sup, &req, sizeof req, &rep, sizeof rep) == -1) {
+            if (errno == ETIMEDOUT) continue;
             /* supervisor gone: the drive's own timeout zeroes torque; reconnect */
             fprintf(stderr, "rg-controller: supervisor lost (%s), reconnecting\n", strerror(errno));
             name_close(sup);

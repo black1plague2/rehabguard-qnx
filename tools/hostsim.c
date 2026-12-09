@@ -8,7 +8,7 @@
  *   step <ms>                      -> advance <ms> at 1 kHz, print one status JSON line
  *   reset | new_session | spasm <nm> <s> | freeze | unfreeze | kill
  *   plan <min> <max> <period> <assist> <ai0/1>
- *   limits <rom_max> <torque> <vel> <ai0/1>     (ai=1: may only tighten)
+ *   limits <rom_max> <torque> <vel> <ai0/1>     (may only tighten)
  *                                  -> print one event JSON line
  */
 #include <math.h>
@@ -124,8 +124,8 @@ int main(void)
         } else if (sscanf(line, "limits %lf %lf %lf %d", &a, &b, &p, &ai) == 4) {
             rg_limits_t nl = L;
             nl.rom_max_rad = a; nl.max_torque_nm = b; nl.max_vel_rad_s = p;
-            /* the AI and voice paths may only make therapy gentler */
-            int ok = rg_limits_valid(&nl) == 0 && (!ai || rg_limits_is_tightening(&nl, &L));
+            /* at run time limits may only get stricter, whoever asks (as on the QNX supervisor) */
+            int ok = rg_limits_is_tightening(&nl, &L);
             if (ok) {
                 L = nl;
                 rg_limits_t E = rg_limits_effective(&S, &L);

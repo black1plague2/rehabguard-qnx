@@ -3,10 +3,12 @@
  *
  *   rg-controller --MsgSend(TORQUE_REQ)--> rg-supervisor --devctl--> /dev/rehab/joint0 (rg-plant)
  *   rg-telemetry  --MsgSend(GET_STATUS)--> rg-supervisor
- *   rg-telemetry  --MsgSend(SET_PLAN / RESET / INJECT)--> rg-supervisor
+ *   rg-telemetry  --MsgSend(SET_PLAN / SET_LIMITS / RESET / NEW_SESSION / INJECT)--> rg-supervisor
  *
  * The supervisor is the only process allowed to open the actuator for writing
- * (enforced by the security policy in qnx/secpol). Every torque request blocks
+ * (the device node is owned by its user, mode 0600). It checks every sender's
+ * user id with ConnectClientInfo(): only the controller's uid may send torque,
+ * only the telemetry uid may send commands. Every torque request blocks
  * the controller until the supervisor has checked and applied it; because QNX
  * message passing is synchronous and priority-inheriting, the supervisor runs
  * that work at the controller's priority or higher, with no queue in between.
@@ -34,7 +36,9 @@ enum {
     RG_MSG_SET_PLAN,
     RG_MSG_RESET,
     RG_MSG_INJECT,
-    RG_MSG_GET_PLAN
+    RG_MSG_GET_PLAN,
+    RG_MSG_NEW_SESSION,
+    RG_MSG_SET_LIMITS
 };
 
 /* Pulse codes (asynchronous, no reply) */
@@ -80,9 +84,33 @@ typedef struct {
     uint32_t     counts[RG_REASON_COUNT];
     uint64_t     requests;          /* total torque requests served */
     uint64_t     watchdog_trips;
-    uint32_t     tick_period_us;    /* measured period of the supervisor watchdog tick (our own code) */
-    uint32_t     tick_jitter_max_us;/* max deviation of that tick from 1000 us */
+    uint64_t     rejected_msgs;     /* wrong sender, wrong size or unknown type */
+    double       rx_rom_max_rad;    /* prescribed range end; limits.rom_max_rad is after derating */
+    uint32_t     spasm_count;
+    uint32_t     max_spasms;
+    uint32_t     lockout_ms;        /* rest time left after a spasm */
+    uint32_t     session_ms;
+    uint32_t     session_max_s;
+    int32_t      session_over;
+    uint32_t     seq_gaps;          /* controller messages that skipped a sequence number */
+    int32_t      test_mode;         /* 1 = fault injection enabled (never in clinical use) */
 } rg_status_t;
+
+/* reply to RG_MSG_RESET: one of RG_RESET_OK / _UNSAFE / _LOCKOUT / _SESSION_OVER */
+typedef struct {
+    int32_t code;
+    int32_t _pad;
+} rg_reset_rep_t;
+
+/* RG_MSG_SET_LIMITS: may only make the prescription stricter, whoever sends it */
+typedef struct {
+    rg_hdr_t hdr;
+    double   rom_max_rad;
+    double   max_torque_nm;
+    double   max_vel_rad_s;
+    int32_t  source;    /* 0 = clinician, 1 = AI (for the log only) */
+    int32_t  _pad;
+} rg_set_limits_req_t;
 
 typedef struct {
     rg_hdr_t  hdr;
@@ -96,7 +124,7 @@ typedef struct {
     int32_t _pad;
 } rg_set_plan_rep_t;
 
-/* fault injection, for demos and tests only */
+/* fault injection: only accepted when the supervisor runs with -T (test mode) */
 enum { RG_INJECT_SPASM = 1, RG_INJECT_SENSOR_FREEZE = 2, RG_INJECT_SENSOR_OK = 3 };
 typedef struct {
     rg_hdr_t hdr;

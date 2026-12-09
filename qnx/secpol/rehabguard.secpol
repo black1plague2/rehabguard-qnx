@@ -3,7 +3,9 @@
 # Key property: ONLY rg_supervisor_t may open /dev/rehab/joint0 for writing,
 # so neither the controller nor the network-facing telemetry (nor the AI behind it)
 # can ever drive the motor directly.
-# NOTE: rule syntax validated against the QNX 8.0 security policy guide on build day; see docs/SETUP.md.
+# DRAFT, NOT USED by qnx/start.sh. The 8 Dec audit found the allow_attach rules are not
+# valid secpol syntax; the isolation that runs today is per-process uids (see start.sh).
+# To be rewritten and tested with secpolgenerate on the first target run, time-boxed.
 
 type rg_plant_t;
 type rg_supervisor_t;

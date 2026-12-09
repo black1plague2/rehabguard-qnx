@@ -135,6 +135,15 @@ int main(void)
         CHECK(rg_plan_valid(&tight, &L) != 0, "plan ending exactly at the soft zone is rejected");
     }
 
+    /* --- external trip (drive or bus failure seen by the supervisor) --- */
+    rg_safety_init(&S);
+    s = calm(0.6, MS(1));
+    rg_safety_reset(&S, &L, &s, MS(1));
+    rg_safety_trip(&S, &L, RG_REASON_SENSOR_FAULT, MS(2));
+    s.t_ns = MS(3);
+    d = rg_safety_check(&S, &L, &s, 0.2, MS(3));
+    CHECK(S.estop_latched && S.estop_reason == RG_REASON_SENSOR_FAULT && d.torque_nm == 0.0, "trip latches and cuts torque");
+
     /* --- plan speed check --- */
     {
         rg_plan_t fast = { 0.15, 1.20, 1.0, 0.5 };   /* peak speed ~3.3 rad/s */

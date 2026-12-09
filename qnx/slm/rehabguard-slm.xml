@@ -2,35 +2,37 @@
   RehabGuard under QNX SLM (System Launch and Monitor).
   Start order: plant (the "hardware") -> supervisor -> controller -> telemetry.
   The controller is allowed to die: SLM restarts it, and the supervisor holds the
-  joint in a safe zero-torque state (latched E-stop) until a clinician resets.
+  joint at zero torque (latched stop) until a clinician restarts the exercise.
   If the supervisor itself dies, the drive-level 20 ms torque timeout in rg-plant
-  takes over and SLM restarts the whole chain.
-  NOTE: element names checked against the QNX 8.0 SLM reference on build day; see docs/SETUP.md.
+  takes over.
+  @WD@, @TEST@ and @PEER@ are filled in by qnx/start.sh.
+  UNVERIFIED: element names to be checked against the QNX 8.0 SLM reference on the
+  first target run (docs/SETUP.md). start.sh falls back to a plain launcher (RG_SLM=0).
 -->
 <SLM:system>
   <SLM:component name="rg-plant">
     <SLM:command>/data/rehabguard/bin/rg-plant</SLM:command>
-    <SLM:args>-p 63</SLM:args>
+    <SLM:args>-p 63 -u 1101</SLM:args>
     <SLM:waitfor wait="pathname">/dev/rehab/joint0</SLM:waitfor>
   </SLM:component>
 
   <SLM:component name="rg-supervisor">
     <SLM:command>/data/rehabguard/bin/rg-supervisor</SLM:command>
-    <SLM:args>-p 60</SLM:args>
+    <SLM:args>-p 60 -w @WD@ -U 1101 -c 1102 -m 1103 @TEST@</SLM:args>
     <SLM:depend>rg-plant</SLM:depend>
     <SLM:waitfor wait="pathname">/dev/name/local/rehabguard_supervisor</SLM:waitfor>
   </SLM:component>
 
   <SLM:component name="rg-controller">
     <SLM:command>/data/rehabguard/bin/rg-controller</SLM:command>
-    <SLM:args>-p 50</SLM:args>
+    <SLM:args>-p 50 -U 1102</SLM:args>
     <SLM:depend>rg-supervisor</SLM:depend>
     <SLM:restart restart="on-failure" />
   </SLM:component>
 
   <SLM:component name="rg-telemetry">
     <SLM:command>/data/rehabguard/bin/rg-telemetry</SLM:command>
-    <SLM:args>-p 10</SLM:args>
+    <SLM:args>-p 10 -U 1103 @PEER@</SLM:args>
     <SLM:depend>rg-supervisor</SLM:depend>
   </SLM:component>
 </SLM:system>

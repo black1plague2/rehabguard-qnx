@@ -15,6 +15,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -32,6 +33,7 @@
 
 #define PHYS_PERIOD_NS   1000000LL        /* 1 kHz */
 #define DRIVE_TIMEOUT_NS 20000000ULL      /* 20 ms torque refresh timeout */
+#define DRIVE_MAX_NM     1.2                /* what the motor can physically deliver */
 
 static resmgr_connect_funcs_t connect_funcs;
 static resmgr_io_funcs_t      io_funcs;
@@ -40,7 +42,7 @@ static iofunc_attr_t          attr;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static rg_plant_t plant;
 static uint64_t   last_torque_ns;
-static uint64_t   drive_timeouts;
+static uint64_t   drive_timeouts, overruns;
 
 static uint64_t now_ns(void)
 {
@@ -58,6 +60,13 @@ static void *physics_thread(void *arg)
         next.tv_nsec += PHYS_PERIOD_NS;
         if (next.tv_nsec >= 1000000000L) { next.tv_nsec -= 1000000000L; next.tv_sec++; }
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+
+        /* If we fell far behind (e.g. an emulator paused), resynchronise instead of
+         * running a burst of catch-up steps. */
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long long behind = (now.tv_sec - next.tv_sec) * 1000000000LL + (now.tv_nsec - next.tv_nsec);
+        if (behind > 5 * PHYS_PERIOD_NS) { next = now; overruns++; }
 
         pthread_mutex_lock(&lock);
         uint64_t t = now_ns();
@@ -88,9 +97,10 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb)
 
     char buf[192];
     int len = snprintf(buf, sizeof buf,
-        "t_ms=%llu angle_deg=%.1f vel_dps=%.1f patient_nm=%.3f motor_nm=%.3f sensor=%s drive_timeouts=%llu\n",
+        "t_ms=%llu angle_deg=%.1f vel_dps=%.1f patient_nm=%.3f motor_nm=%.3f sensor=%s drive_timeouts=%llu overruns=%llu\n",
         (unsigned long long)(s.t_ns / 1000000ULL), s.angle_rad * 57.2958, s.vel_rad_s * 57.2958,
-        s.interact_nm, s.applied_nm, s.sensor_ok ? "ok" : "FAULT", (unsigned long long)timeouts);
+        s.interact_nm, s.applied_nm, s.sensor_ok ? "ok" : "FAULT", (unsigned long long)timeouts,
+        (unsigned long long)overruns);
 
     /* One line per open(): cat reads it, then sees EOF. */
     size_t want = _IO_READ_GET_NBYTES(msg);
@@ -120,6 +130,8 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     switch (msg->i.dcmd) {
     case DCMD_RG_GET_SAMPLE: {
         rg_sample_t s;
+        if (in_bytes < sizeof s)
+            return EINVAL;                        /* caller's buffer too small */
         pthread_mutex_lock(&lock);
         rg_plant_sample(&plant, now_ns(), &s);
         pthread_mutex_unlock(&lock);
@@ -134,6 +146,8 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
             return EINVAL;
         double tau;
         memcpy(&tau, data, sizeof tau);
+        if (!isfinite(tau) || fabs(tau) > DRIVE_MAX_NM)
+            return EINVAL;                        /* the drive refuses impossible commands */
         pthread_mutex_lock(&lock);
         plant.motor_nm = tau;
         last_torque_ns = now_ns();
@@ -147,6 +161,9 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
             return EINVAL;
         rg_inject_req_t req;
         memcpy(&req, data, sizeof req);
+        if (!isfinite(req.value) || !isfinite(req.seconds) || fabs(req.value) > 2.0 ||
+            req.seconds < 0.0 || req.seconds > 5.0)
+            return EINVAL;
         pthread_mutex_lock(&lock);
         if (req.kind == RG_INJECT_SPASM)            rg_plant_inject_spasm(&plant, req.value, req.seconds);
         else if (req.kind == RG_INJECT_SENSOR_FREEZE) rg_plant_inject_sensor_freeze(&plant, 1);
@@ -166,10 +183,12 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
 
 int main(int argc, char **argv)
 {
-    int prio = 63;
+    int prio = 63, owner = -1;
     int opt;
-    while ((opt = getopt(argc, argv, "p:")) != -1)
+    while ((opt = getopt(argc, argv, "p:u:")) != -1) {
         if (opt == 'p') prio = atoi(optarg);
+        if (opt == 'u') owner = atoi(optarg);   /* uid of rg-supervisor: the only writer */
+    }
 
     rg_plant_init(&plant);
 
@@ -179,7 +198,10 @@ int main(int argc, char **argv)
     iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &connect_funcs, _RESMGR_IO_NFUNCS, &io_funcs);
     io_funcs.read   = io_read;
     io_funcs.devctl = io_devctl;
-    iofunc_attr_init(&attr, S_IFCHR | 0660, NULL, NULL);
+    /* Owner (the supervisor) may read and write; everyone else may only read samples.
+     * Opening for write needs write permission, so only the supervisor gets _IO_FLAG_WR. */
+    iofunc_attr_init(&attr, S_IFCHR | 0644, NULL, NULL);
+    if (owner >= 0) attr.uid = (uid_t)owner;
 
     resmgr_attr_t rattr;
     memset(&rattr, 0, sizeof rattr);

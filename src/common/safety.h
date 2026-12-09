@@ -64,6 +64,9 @@ int rg_plan_valid(const rg_plan_t *p, const rg_limits_t *l);
 rg_decision_t rg_safety_check(rg_safety_state_t *s, const rg_limits_t *l,
                               const rg_sample_t *smp, double req_nm, uint64_t now_ns);
 
+/* Latch the stop from outside the rules, e.g. when the drive stops answering. */
+void rg_safety_trip(rg_safety_state_t *s, const rg_limits_t *l, rg_reason_t why, uint64_t now_ns);
+
 /* Called periodically by the supervisor even when no request comes in.
  * Returns 1 (and latches E-stop) if the controller went silent. */
 int rg_safety_watchdog(rg_safety_state_t *s, const rg_limits_t *l, uint64_t now_ns);
