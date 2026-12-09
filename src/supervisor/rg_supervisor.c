@@ -25,6 +25,7 @@
 
 #include "../common/rg_proto.h"
 #include "../common/safety.h"
+#include "../common/model.h"
 
 #define TICK_US 1000      /* watchdog tick, 1 kHz */
 
