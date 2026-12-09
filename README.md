@@ -4,11 +4,11 @@
 
 After a stroke, many people lose the use of their hand. Robotic finger exoskeletons can give them hundreds of guided repetitions a day, far more than a therapist can do by hand. The risk is that a motor strong enough to move a stiff finger is also strong enough to hurt it, especially when the patient has a sudden spasm.
 
-RehabGuard sits between the exercise software and the motor. It checks every single motor command, 1,000 times a second, against limits the therapist set for that patient. If something goes wrong (a spasm, a crash, a broken sensor, a bad AI suggestion) the motor goes limp within milliseconds and stays off until the therapist says it is safe.
+RehabGuard sits between the exercise software and the motor. It checks every single motor command, 1,000 times a second, against limits the therapist set for that patient. The motor starts switched off and only moves after the therapist starts the session. If something goes wrong (a spasm, a crash, a broken sensor, a bad AI suggestion) the motor goes limp within milliseconds and stays off until the therapist says it is safe. After a spasm the patient gets a rest, and the exercise range shrinks a little.
 
-An AI assistant (Gemini) helps the therapist: it writes a plain-English session report and suggests how to adjust the next exercise. But it can only *suggest*. The QNX safety supervisor decides.
+An AI assistant (Gemini) helps the therapist: it writes a plain-English session report and suggests how to adjust the next exercise. But it can only *suggest*, and it can only ever make the exercise gentler. The QNX safety supervisor decides.
 
-> Category: **Robotics & Medical**. Runs on QNX 8.0 (x86_64 in QEMU; Raspberry Pi 5 build supported).
+> Category: **Robotics & Medical**. Runs on QNX 8.0 (x86_64, in QEMU).
 
 ## How it works
 
@@ -21,7 +21,7 @@ flowchart LR
         T["rg-telemetry<br/>low priority"]
         C -- "MsgSend: torque request<br/>(priority inheritance)" --> S
         S -- "devctl: allowed torque" --> P
-        T -- "MsgSend: status / plan / reset" --> S
+        T -- "MsgSend: status / plan / limits / start" --> S
         SLM["SLM<br/>restarts crashed processes"] -.-> C
     end
     subgraph Host["Therapist's PC (not real-time)"]
@@ -34,7 +34,7 @@ flowchart LR
 
 1. **rg-plant** pretends to be the hardware: a finger joint with a motor, an encoder and a simulated stroke patient (stiffness, spastic tone, voluntary effort). It appears as a QNX device, `/dev/rehab/joint0`, so a real motor driver can replace it later without changing anything else.
 2. **rg-controller** runs the exercise: a smooth bend-and-straighten movement, with assistance that the therapist can turn down as the patient improves.
-3. **rg-supervisor** receives every motor command over QNX message passing and applies the safety rules before anything reaches the motor. It is the only process allowed to write torque.
+3. **rg-supervisor** receives every motor command over QNX message passing and applies the safety rules before anything reaches the motor. It is the only process allowed to write torque, and it asks the QNX kernel who sent each message: only the controller may ask for force, only telemetry may send commands.
 4. **rg-telemetry** streams data to the dashboard at low priority, so a slow network can never delay the control loop.
 
 ## The safety rules
@@ -43,11 +43,15 @@ flowchart LR
 |---|---|
 | Command asks for too much force | cuts it down to the patient's limit |
 | Finger gets near the edge of its safe range | blocks any push further out |
-| Finger goes past its range, moves too fast, or the patient spasms for 20 ms | motor off, latched until the therapist resets |
+| Device is switched on | motor stays off until the therapist starts the session |
+| Finger goes past its range, moves too fast, or the patient spasms for 20 ms | motor off, latched until the therapist restarts |
+| Patient spasms | 10 s rest before a restart is allowed, and the range shrinks a little |
+| 3 spasms, or 20 minutes of exercise | session over |
+| Force changes too suddenly | ramped smoothly |
 | Exercise software crashes or freezes | motor off within 5 ms, QNX restarts the software |
-| Encoder stops working | motor off |
-| AI suggests an exercise outside the therapist's limits | rejected |
-| Therapist presses reset while the hand is still moving or spasming | reset refused |
+| Encoder stops working or its data gets old | motor off |
+| AI suggests an exercise outside the limits, or tries to loosen a limit | rejected (at run time limits can only get stricter) |
+| Therapist presses restart while the hand is still moving or spasming | restart refused |
 
 Full hazard table with code and test links: [docs/HAZARDS.md](docs/HAZARDS.md).
 
@@ -57,9 +61,12 @@ Full hazard table with code and test links: [docs/HAZARDS.md](docs/HAZARDS.md).
 |---|---|
 | Resource manager (`resmgr_attach`, `io_read`, `io_devctl`) | [src/plant/rg_plant.c](src/plant/rg_plant.c) |
 | Native message passing (`name_attach`, `MsgReceive`, `MsgReply`, `MsgSend`), pulses | [src/supervisor/rg_supervisor.c](src/supervisor/rg_supervisor.c), [src/controller/rg_controller.c](src/controller/rg_controller.c) |
+| Sender identity from the kernel (`ConnectClientInfo`), message length checks (`_msg_info`) | supervisor |
+| Bounded calls (`TimerTimeout` on `devctl` and `MsgSend`) so nothing can hang the safety loop | supervisor, controller |
+| System logger (`slog2`) | supervisor |
 | Timer pulses at 1 kHz (`timer_create` + `SIGEV_PULSE_INIT`), `SCHED_FIFO` priorities | supervisor, controller |
 | SLM (System Launch and Monitor) restart | [qnx/slm/rehabguard-slm.xml](qnx/slm/rehabguard-slm.xml) |
-| Security policy: only the supervisor may drive the motor | [qnx/secpol/rehabguard.secpol](qnx/secpol/rehabguard.secpol) |
+| Least privilege: each process drops to its own user after start-up; only the supervisor's user can write the drive | [src/common/rg_priv.h](src/common/rg_priv.h), [qnx/start.sh](qnx/start.sh) |
 | Build with `qcc` for x86_64 / aarch64le | [Makefile](Makefile) |
 
 ## Try it
@@ -69,11 +76,11 @@ Build and run on QNX 8.0: [docs/SETUP.md](docs/SETUP.md).
 No QNX yet? The same safety code runs in a host simulation (clearly labelled, no real-time behaviour):
 
 ```sh
-gcc -std=c99 -O2 -o build/host/hostsim tools/hostsim.c src/common/safety.c src/common/model.c -lm
+gcc -std=c99 -O2 -o build/host/hostsim tools/hostsim.c src/common/safety.c src/common/model.c -lm   # hostsim.exe on Windows
 python3 host/bridge.py --sim        # open http://localhost:8080
 ```
 
-Tests: `make test-host` runs 27 checks, including a 20-second closed-loop exercise with zero false stops and a spasm that is stopped within 60 ms of onset.
+Tests: `make test-host` runs 56 checks, including a 20-second closed-loop exercise with zero false stops, a spasm that is stopped within 60 ms of onset, and the rest, range and session rules.
 
 ## What this is not
 

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | QNX version | QNX SDP 8.0 (free non-commercial licence, "QNX Everywhere") |
-| Target | QNX 8.0 x86_64 in QEMU (official quick start image). Raspberry Pi 5 also works with `ARCH=aarch64le`. |
+| Target | QNX 8.0 x86_64 in QEMU (official quick start image). `ARCH=aarch64le` builds for Arm but has not been tried on hardware. |
 | Toolchain | `qcc -Vgcc_ntox86_64` (GCC-based, from SDP 8.0) |
 | Host | Ubuntu 24.04 (native or WSL2 on Windows 11). Python 3.10+ for the dashboard. |
 
@@ -28,15 +28,29 @@ mkqnximage --getip           # prints the target IP
 ```sh
 git clone <this repo> && cd rehabguard
 make                          # build/x86_64/rg-plant, rg-supervisor, rg-controller, rg-telemetry
-make test-host                # safety rules + closed-loop tests on the host (27 checks)
-make test-qnx                 # same tests built for QNX; run build/x86_64/rg-tests on the target
+make test-host                # safety rules + closed-loop tests on the host (56 checks)
+make test-qnx                 # same tests built for QNX; run build/x86_64/rg-tests and rg-dose-tests on the target
 ```
 
 ## 4. Deploy and run
 
 ```sh
-qnx/deploy.sh <target-ip>     # copies binaries to /data/rehabguard and starts them (SLM if present)
+RG_TEST=1 RG_PEER=<host-ip-as-seen-by-target> qnx/deploy.sh <target-ip>
 ssh root@<target-ip> cat /dev/rehab/joint0     # read the joint through the resource manager
+ssh root@<target-ip> slog2info -b supervisor   # the supervisor's safety log
+```
+
+- `RG_TEST=1` turns on fault injection for the demo. Leave it out and the supervisor refuses it.
+- `RG_PEER` is the one remote address telemetry accepts. Without it, only connections from the target itself are allowed.
+- The watchdog defaults to 20 ms in `deploy.sh` because QEMU is not real time. On real hardware use `RG_WATCHDOG_US=5000`.
+- `RG_SLM=0` skips SLM and uses the plain launcher, which restarts the controller with a shell loop.
+
+### Check the isolation on the target
+
+```sh
+ls -l /dev/rehab/joint0                         # owner 1101 (supervisor), mode rw-r--r--
+pidin -p rg-supervisor -F "%a %U"               # running as uid 1101, not root
+on -u 1103 sh -c 'echo > /dev/rehab/joint0'     # telemetry's user cannot open the drive for writing
 ```
 
 ## 5. Dashboard
@@ -61,6 +75,7 @@ python3 host/bridge.py --sim
 
 | File | Status |
 |---|---|
-| `src/plant`, `src/supervisor`, `src/controller`, `src/telemetry` | written against the QNX 8.0 APIs; first build on SDP 8.0 pending (see CHANGELOG) |
+| `src/plant`, `src/supervisor`, `src/controller`, `src/telemetry` | written against the QNX 8.0 APIs and syntax-checked against stub headers; first build on SDP 8.0 pending |
+| `qnx/start.sh` (plain launcher, `RG_SLM=0`) | the supported way to start; uses only `on`, `waitfor`, `slay` |
 | `qnx/slm/rehabguard-slm.xml` | element names to be checked against the SLM reference on the target |
-| `qnx/secpol/rehabguard.secpol` | to be checked with `secpolcompile`; QNX 8.0 uses `secpol_resmgr_attach` for resource managers |
+| `qnx/secpol/rehabguard.secpol` | draft, not used; the running isolation is per-process users (above) |
