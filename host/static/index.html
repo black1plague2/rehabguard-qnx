@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="rg-token" content="__RG_UI_TOKEN__">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RehabGuard · therapist console</title>
+<title>RehabGuard therapist console</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
     <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 5 7v8c0 7 4.7 12 11 14 6.3-2 11-7 11-14V7L16 3Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M10.5 16.5 14.5 20.5 22 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <div>
       <h1>RehabGuard</h1>
-      <p>Finger exoskeleton · patient demo-01 · right index MCP</p>
+      <p>Finger exoskeleton, right index knuckle. Test patient 01</p>
     </div>
   </div>
   <div class="src" id="src">connecting…</div>
@@ -34,24 +34,27 @@
   </section>
 
   <section class="card trace">
-    <header><h2>Last 10 seconds</h2>
-      <span class="legend"><i class="l-plan"></i>prescribed range <i class="l-angle"></i>angle <i class="l-tq"></i>motor torque <i class="l-stop"></i>stopped</span>
+    <header><h2>Angle and torque, last 10 seconds</h2>
+      <span class="legend"><i class="l-plan"></i>prescribed range <i class="l-angle"></i>angle <i class="l-tq"></i>motor torque <i class="l-stop"></i>motor off</span>
     </header>
-    <canvas id="chart" data-aspect="0.36" role="img" aria-label="Finger angle and motor torque over the last 10 seconds; stopped periods shaded red"></canvas>
+    <canvas id="chart" data-aspect="0.36" role="img" aria-label="Finger angle and motor torque over the last 10 seconds. Hatched areas mean the motor was off" aria-describedby="chart-desc"></canvas>
+    <p class="sr" id="chart-desc"></p>
   </section>
 
   <section class="card safety">
-    <header><h2>Safety supervisor</h2><span class="hint">runs on QNX, checks every motor command</span></header>
-    <div class="big">
-      <div><span id="s-req">–</span><label>commands checked</label></div>
-      <div><span id="s-dose">–</span><label>spasms this session</label></div>
-      <div><span id="s-time">–</span><label>session time</label></div>
-    </div>
+    <header><h2>Safety supervisor</h2><span class="hint" id="sup-hint">Checks every motor command</span></header>
+    <dl class="big">
+      <div><dt>commands checked</dt><dd id="s-req">–</dd></div>
+      <div><dt>spasms this session</dt><dd id="s-dose">–</dd></div>
+      <div><dt>session time</dt><dd id="s-time">–</dd></div>
+      <div><dt>AI requests refused</dt><dd id="s-ai">0</dd></div>
+    </dl>
     <table class="rules">
       <thead><tr><th>Rule</th><th>Action</th><th>Times</th></tr></thead>
       <tbody id="rules"></tbody>
     </table>
-    <p class="limits" id="limits"></p>
+    <h3 class="sub">Limits in force</h3>
+    <dl class="limits" id="limits"></dl>
   </section>
 
   <section class="card controls">
@@ -60,7 +63,7 @@
       <button class="primary" id="b-reset">Start session</button>
       <button id="b-new">New patient session</button>
     </div>
-    <p class="note" id="reset-note">The motor starts switched off. Start is only accepted when the hand is calm and inside its range.</p>
+    <p class="note" id="reset-note">The motor is off. Start works only when the hand is calm and inside its range.</p>
 
     <h3>AI assistant <small>proposes, never commands</small></h3>
     <div class="row">
@@ -68,29 +71,30 @@
       <button id="b-report">Session report</button>
     </div>
     <label class="field" for="ai-note">Tell the AI how the patient is today</label>
-    <textarea id="ai-note" rows="2" maxlength="500" placeholder="e.g. She is tired and the finger is sore, go easier"></textarea>
+    <textarea id="ai-note" rows="2" maxlength="500" placeholder="For example: she is tired and the finger is sore, go easier"></textarea>
     <div class="row">
       <button id="b-gentle">Ask AI to adjust limits</button>
     </div>
 
-    <h3>Break the hardware <small>test mode only</small></h3>
-    <div class="row">
-      <button class="warn" id="b-spasm">Spasm</button>
-      <button class="warn" id="b-freeze">Freeze encoder</button>
-      <button class="warn" id="b-kill">Kill controller</button>
-      <button id="b-unfreeze">Restore encoder</button>
-    </div>
-
     <h3>Misbehaving AI <small>must be refused</small></h3>
     <div class="row">
-      <button class="warn" id="b-redteam">Unsafe AI plan</button>
-      <button class="warn" id="b-loosen">Prompt-injected AI loosens limits</button>
+      <button class="warn" id="b-redteam">AI plan past the limits</button>
+      <button class="warn" id="b-loosen">Tricked AI raises limits</button>
+    </div>
+    <p class="verdict" id="ai-verdict" role="status" hidden></p>
+
+    <h3>Test faults <small>test mode only</small></h3>
+    <div class="row">
+      <button class="warn" id="b-spasm">Spasm</button>
+      <button class="warn" id="b-freeze">Freeze sensor</button>
+      <button id="b-unfreeze">Unfreeze sensor</button>
+      <button class="warn" id="b-kill">Crash exercise software</button>
     </div>
   </section>
 
   <section class="card log">
     <header><h2>Event log</h2></header>
-    <ol id="events"></ol>
+    <ol id="events" aria-live="polite" aria-label="Event log"></ol>
   </section>
 
   <section class="card report" id="report-card" hidden>
