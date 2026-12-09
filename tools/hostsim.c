@@ -43,7 +43,8 @@ int main(int argc, char **argv)
         }
     }
     rg_limits_t L = RX;
-    rg_plan_t plan = rg_plan_default();
+    rg_plan_t plan = rg_plan_default();     /* the accepted plan (what the supervisor holds) */
+    rg_plan_t active = plan;                /* the plan the controller is running */
     unsigned plan_gen = 1;
     rg_plant_init(&pl); rg_ctrl_init(&c); rg_safety_init(&S);   /* boots stopped */
     uint64_t t_ns = 0, requests = 0, wd_trips = 0;
@@ -66,9 +67,16 @@ int main(int argc, char **argv)
                     if (rg_safety_watchdog(&S, &L, t_ns)) wd_trips++;
                     if (S.estop_latched) pl.motor_nm = 0.0;
                 } else {
-                    double req = rg_ctrl_step(&c, &plan, &s, 0.001);
+                    /* as rg_controller on QNX: a new plan starts only at a cycle boundary (hand extended),
+                     * so a plan change never makes the target jump */
+                    double ph = c.t_s / active.period_s;
+                    if (memcmp(&plan, &active, sizeof plan) != 0 && ph - floor(ph) < 0.001 / active.period_s) {
+                        active = plan;
+                        rg_ctrl_restart(&c, s.angle_rad);
+                    }
+                    double req = rg_ctrl_step(&c, &active, &s, 0.001);
                     last = rg_safety_check(&S, &L, &s, req, t_ns);
-                    if (last.verdict == RG_ESTOP) rg_ctrl_restart(&c, s.angle_rad);
+                    if (last.verdict == RG_ESTOP) { rg_ctrl_restart(&c, s.angle_rad); active = plan; }
                     pl.motor_nm = last.torque_nm;
                     requests++;
                 }
