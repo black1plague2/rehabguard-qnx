@@ -28,7 +28,12 @@ typedef struct {
     double max_vel_rad_s;       /* overspeed -> emergency stop */
     double spasm_nm;            /* patient counter-torque above this -> spasm -> stop */
     uint32_t watchdog_us;       /* controller must send a request at least this often */
-    uint32_t _pad;
+    uint32_t stale_us;          /* sensor data older than this is a fault */
+    double   slew_nm_per_s;     /* max rate of torque increase */
+    double   rest_after_spasm_s;/* mandatory rest before restart after a spasm */
+    double   derate_rad;        /* range reduction applied after each spasm */
+    uint32_t max_spasms;        /* this many spasms end the session */
+    uint32_t session_max_s;     /* longest session */
 } rg_limits_t;
 
 /* What the supervisor decided for one torque request. */
@@ -49,6 +54,10 @@ typedef enum {
     RG_REASON_SENSOR_FAULT,
     RG_REASON_WATCHDOG,
     RG_REASON_BAD_REQUEST,
+    RG_REASON_BOOT,             /* fail-safe default: stopped until a clinician starts the session */
+    RG_REASON_STALE_SAMPLE,
+    RG_REASON_SESSION_END,
+    RG_REASON_SLEW,
     RG_REASON_COUNT
 } rg_reason_t;
 

@@ -31,15 +31,19 @@ $(OUT)/rg-controller: src/controller/rg_controller.c $(COMMON) $(HDRS) | $(OUT)
 $(OUT)/rg-telemetry: src/telemetry/rg_telemetry.c $(COMMON) $(HDRS) | $(OUT)
 	$(CC) $(CFLAGS) -o $@ src/telemetry/rg_telemetry.c $(COMMON) $(LDLIBS) -lsocket
 
-test-qnx: $(OUT)/rg-tests
+test-qnx: $(OUT)/rg-tests $(OUT)/rg-dose-tests
 $(OUT)/rg-tests: tests/test_safety.c $(COMMON) $(HDRS) | $(OUT)
 	$(CC) $(CFLAGS) -o $@ tests/test_safety.c $(COMMON) $(LDLIBS)
+$(OUT)/rg-dose-tests: tests/test_dose.c $(COMMON) $(HDRS) | $(OUT)
+	$(CC) $(CFLAGS) -o $@ tests/test_dose.c $(COMMON) $(LDLIBS)
 
 HOSTCC ?= gcc
 test-host:
 	mkdir -p build/host
 	$(HOSTCC) -std=c99 -O2 -Wall -Wextra -o build/host/rg-tests tests/test_safety.c $(COMMON) -lm
+	$(HOSTCC) -std=c99 -O2 -Wall -Wextra -o build/host/rg-dose-tests tests/test_dose.c $(COMMON) -lm
 	./build/host/rg-tests
+	./build/host/rg-dose-tests
 
 clean:
 	rm -rf build

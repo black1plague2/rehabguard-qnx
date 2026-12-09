@@ -2,16 +2,20 @@
 #include <math.h>
 #include <string.h>
 
-/* Absolute device bounds: no clinician setting may exceed these. */
+/* Absolute device bounds: no prescription may exceed these. */
 #define DEV_ROM_MIN_RAD     (-0.10)
 #define DEV_ROM_MAX_RAD     ( 1.60)   /* ~92 deg finger MCP flexion */
 #define DEV_TORQUE_MAX_NM   ( 1.20)
 #define DEV_VEL_MAX_RAD_S   ( 6.00)
 #define SPASM_HOLD_NS       (20u * 1000u * 1000u)   /* 20 ms of counter-torque */
+#define PLAN_SPEED_FRACTION 0.5                     /* plan peak speed <= half the overspeed limit */
+#define SLEW_DT_MAX_NS      (10u * 1000u * 1000u)
+#define M_TAU               6.28318530717958647692
 
 static const char *const reason_names[RG_REASON_COUNT] = {
     "none", "torque_cap", "rom_edge", "rom_exceeded", "overspeed",
-    "spasm", "sensor_fault", "watchdog", "bad_request"
+    "spasm", "sensor_fault", "watchdog", "bad_request",
+    "boot", "stale_sample", "session_end", "slew"
 };
 
 const char *rg_reason_name(rg_reason_t r)
@@ -33,19 +37,38 @@ const char *rg_verdict_name(rg_verdict_t v)
 void rg_safety_init(rg_safety_state_t *s)
 {
     memset(s, 0, sizeof *s);
+    s->estop_latched = 1;                 /* fail-safe: a (re)started supervisor never drives */
+    s->estop_reason = RG_REASON_BOOT;
+    s->last_reason = RG_REASON_BOOT;
+}
+
+void rg_safety_new_session(rg_safety_state_t *s)
+{
+    s->spasm_count = 0;
+    s->lockout_until_ns = 0;
+    s->session_start_ns = 0;
+    s->session_over = 0;
+    s->estop_latched = 1;
+    s->estop_reason = RG_REASON_BOOT;
 }
 
 rg_limits_t rg_limits_default(void)
 {
     rg_limits_t l;
     memset(&l, 0, sizeof l);
-    l.rom_min_rad    = 0.05;
-    l.rom_max_rad    = 1.30;
-    l.rom_margin_rad = 0.08;
-    l.max_torque_nm  = 0.60;
-    l.max_vel_rad_s  = 3.00;
-    l.spasm_nm       = 0.30;
-    l.watchdog_us    = 5000;   /* 5 control periods at 1 kHz */
+    l.rom_min_rad        = 0.05;
+    l.rom_max_rad        = 1.30;
+    l.rom_margin_rad     = 0.08;
+    l.max_torque_nm      = 0.60;
+    l.max_vel_rad_s      = 3.00;
+    l.spasm_nm           = 0.30;
+    l.watchdog_us        = 5000;     /* design value at 1 kHz; raise on emulated targets */
+    l.stale_us           = 20000;
+    l.slew_nm_per_s      = 20.0;
+    l.rest_after_spasm_s = 10.0;
+    l.derate_rad         = 0.10;
+    l.max_spasms         = 3;
+    l.session_max_s      = 1200;
     return l;
 }
 
@@ -58,17 +81,48 @@ static int finite_all(const double *v, int n)
 
 int rg_limits_valid(const rg_limits_t *l)
 {
-    double v[] = { l->rom_min_rad, l->rom_max_rad, l->rom_margin_rad,
-                   l->max_torque_nm, l->max_vel_rad_s, l->spasm_nm };
-    if (!finite_all(v, 6)) return -1;
+    double v[] = { l->rom_min_rad, l->rom_max_rad, l->rom_margin_rad, l->max_torque_nm,
+                   l->max_vel_rad_s, l->spasm_nm, l->slew_nm_per_s, l->rest_after_spasm_s, l->derate_rad };
+    if (!finite_all(v, 9)) return -1;
     if (l->rom_min_rad < DEV_ROM_MIN_RAD || l->rom_max_rad > DEV_ROM_MAX_RAD) return -1;
-    if (l->rom_max_rad - l->rom_min_rad < 2.0 * l->rom_margin_rad + 0.1) return -1;
     if (l->rom_margin_rad < 0.0) return -1;
+    if (l->rom_max_rad - l->rom_min_rad < 2.0 * l->rom_margin_rad + 0.1) return -1;
     if (l->max_torque_nm <= 0.0 || l->max_torque_nm > DEV_TORQUE_MAX_NM) return -1;
     if (l->max_vel_rad_s <= 0.0 || l->max_vel_rad_s > DEV_VEL_MAX_RAD_S) return -1;
     if (l->spasm_nm <= 0.0) return -1;
     if (l->watchdog_us < 1000 || l->watchdog_us > 100000) return -1;
+    if (l->stale_us < 1000 || l->stale_us > 200000) return -1;
+    if (l->slew_nm_per_s <= 0.0) return -1;
+    if (l->rest_after_spasm_s < 0.0 || l->derate_rad < 0.0) return -1;
+    if (l->max_spasms < 1 || l->session_max_s < 60) return -1;
     return 0;
+}
+
+int rg_limits_is_tightening(const rg_limits_t *n, const rg_limits_t *c)
+{
+    if (rg_limits_valid(n) != 0) return 0;
+    return n->rom_min_rad        >= c->rom_min_rad
+        && n->rom_max_rad        <= c->rom_max_rad
+        && n->rom_margin_rad     >= c->rom_margin_rad
+        && n->max_torque_nm      <= c->max_torque_nm
+        && n->max_vel_rad_s      <= c->max_vel_rad_s
+        && n->spasm_nm           <= c->spasm_nm          /* lower threshold = more sensitive */
+        && n->watchdog_us        <= c->watchdog_us
+        && n->stale_us           <= c->stale_us
+        && n->slew_nm_per_s      <= c->slew_nm_per_s
+        && n->rest_after_spasm_s >= c->rest_after_spasm_s
+        && n->derate_rad         >= c->derate_rad
+        && n->max_spasms         <= c->max_spasms
+        && n->session_max_s      <= c->session_max_s;
+}
+
+rg_limits_t rg_limits_effective(const rg_safety_state_t *s, const rg_limits_t *l)
+{
+    rg_limits_t e = *l;
+    double floor_max = l->rom_min_rad + 2.0 * l->rom_margin_rad + 0.1;
+    e.rom_max_rad = l->rom_max_rad - l->derate_rad * (double)s->spasm_count;
+    if (e.rom_max_rad < floor_max) e.rom_max_rad = floor_max;
+    return e;
 }
 
 int rg_plan_valid(const rg_plan_t *p, const rg_limits_t *l)
@@ -80,50 +134,91 @@ int rg_plan_valid(const rg_plan_t *p, const rg_limits_t *l)
     if (p->target_max_rad - p->target_min_rad < 0.05) return -1;
     if (p->period_s < 1.0 || p->period_s > 30.0) return -1;
     if (p->assist_gain < 0.0 || p->assist_gain > 1.0) return -1;
+    /* cosine profile: peak speed = amplitude * angular frequency */
+    double peak = 0.5 * (p->target_max_rad - p->target_min_rad) * M_TAU / p->period_s;
+    if (peak > PLAN_SPEED_FRACTION * l->max_vel_rad_s) return -1;
     return 0;
 }
 
-static rg_decision_t latch(rg_safety_state_t *s, rg_reason_t why)
+int rg_plan_fit(rg_plan_t *p, const rg_limits_t *l)
+{
+    rg_plan_t o = *p;
+    double lo = l->rom_min_rad + l->rom_margin_rad, hi = l->rom_max_rad - l->rom_margin_rad;
+    if (p->target_min_rad < lo) p->target_min_rad = lo;
+    if (p->target_max_rad > hi) p->target_max_rad = hi;
+    if (p->target_max_rad - p->target_min_rad < 0.05) p->target_min_rad = p->target_max_rad - 0.05;
+    double peak = 0.5 * (p->target_max_rad - p->target_min_rad) * M_TAU / p->period_s;
+    double lim = PLAN_SPEED_FRACTION * l->max_vel_rad_s;
+    if (peak > lim) p->period_s = p->period_s * peak / lim + 0.01;
+    return memcmp(&o, p, sizeof o) != 0;
+}
+
+/* Count each event once (on its rising edge), not once per control cycle. */
+static void count_edge(rg_safety_state_t *s, rg_reason_t r)
+{
+    if (r != RG_REASON_NONE && r != s->last_reason)
+        s->counts[r]++;
+    s->last_reason = r;
+}
+
+static rg_decision_t latch(rg_safety_state_t *s, rg_reason_t why, uint64_t now_ns, const rg_limits_t *l)
 {
     rg_decision_t d = { RG_ESTOP, why, 0.0 };
     if (!s->estop_latched) {
         s->estop_latched = 1;
         s->estop_reason = why;
-        s->counts[why]++;
+        if (why == RG_REASON_SPASM) {
+            s->spasm_count++;
+            s->lockout_until_ns = now_ns + (uint64_t)(l->rest_after_spasm_s * 1e9);
+            if (s->spasm_count >= l->max_spasms) s->session_over = 1;
+        }
+        if (why == RG_REASON_SESSION_END) s->session_over = 1;
     }
+    count_edge(s, why);
+    s->last_torque_nm = 0.0;
     return d;
 }
 
-rg_decision_t rg_safety_check(rg_safety_state_t *s, const rg_limits_t *l,
+rg_decision_t rg_safety_check(rg_safety_state_t *s, const rg_limits_t *prescription,
                               const rg_sample_t *smp, double req_nm, uint64_t now_ns)
 {
+    rg_limits_t L = rg_limits_effective(s, prescription);
+    const rg_limits_t *l = &L;
     rg_decision_t d = { RG_PASS, RG_REASON_NONE, req_nm };
+    uint64_t prev_ns = s->last_check_ns;
 
     s->last_request_ns = now_ns;
+    s->last_check_ns = now_ns;
 
     if (s->estop_latched) {
         d.verdict = RG_ESTOP; d.reason = s->estop_reason; d.torque_nm = 0.0;
+        s->last_torque_nm = 0.0;
         return d;
     }
     if (!isfinite(req_nm))
-        return latch(s, RG_REASON_BAD_REQUEST);
+        return latch(s, RG_REASON_BAD_REQUEST, now_ns, l);
 
     double sv[] = { smp->angle_rad, smp->vel_rad_s, smp->interact_nm };
     if (!smp->sensor_ok || !finite_all(sv, 3))
-        return latch(s, RG_REASON_SENSOR_FAULT);
+        return latch(s, RG_REASON_SENSOR_FAULT, now_ns, l);
+    if (now_ns > smp->t_ns && now_ns - smp->t_ns > (uint64_t)l->stale_us * 1000u)
+        return latch(s, RG_REASON_STALE_SAMPLE, now_ns, l);
+
+    if (s->session_start_ns && now_ns - s->session_start_ns > (uint64_t)l->session_max_s * 1000000000u)
+        return latch(s, RG_REASON_SESSION_END, now_ns, l);
 
     if (fabs(smp->vel_rad_s) > l->max_vel_rad_s)
-        return latch(s, RG_REASON_OVERSPEED);
+        return latch(s, RG_REASON_OVERSPEED, now_ns, l);
 
     if (smp->angle_rad < l->rom_min_rad || smp->angle_rad > l->rom_max_rad)
-        return latch(s, RG_REASON_ROM_EXCEEDED);
+        return latch(s, RG_REASON_ROM_EXCEEDED, now_ns, l);
 
     /* Spasm: strong involuntary counter-torque that lasts, not a single noisy sample. */
     if (fabs(smp->interact_nm) > l->spasm_nm) {
         if (s->spasm_since_ns == 0)
             s->spasm_since_ns = now_ns ? now_ns : 1;
         else if (now_ns - s->spasm_since_ns >= SPASM_HOLD_NS)
-            return latch(s, RG_REASON_SPASM);
+            return latch(s, RG_REASON_SPASM, now_ns, l);
     } else {
         s->spasm_since_ns = 0;
     }
@@ -139,8 +234,23 @@ rg_decision_t rg_safety_check(rg_safety_state_t *s, const rg_limits_t *l,
         d.torque_nm = 0.0; d.verdict = RG_SOFT_STOP; d.reason = RG_REASON_ROM_EDGE;
     }
 
-    if (d.verdict != RG_PASS)
-        s->counts[d.reason]++;
+    /* Slew limit: torque may rise only gradually; moving towards zero is always immediate. */
+    {
+        double last = s->last_torque_nm, want = d.torque_nm;
+        int towards_zero = fabs(want) <= fabs(last) && want * last >= 0.0;
+        if (!towards_zero) {
+            uint64_t dt = (prev_ns && now_ns > prev_ns) ? now_ns - prev_ns : 1000000u;
+            if (dt > SLEW_DT_MAX_NS) dt = SLEW_DT_MAX_NS;
+            double step = l->slew_nm_per_s * (double)dt * 1e-9;
+            if (want > last + step)      want = last + step;
+            else if (want < last - step) want = last - step;
+            if (want != d.torque_nm && d.verdict == RG_PASS) { d.verdict = RG_CLAMP; d.reason = RG_REASON_SLEW; }
+            d.torque_nm = want;
+        }
+    }
+
+    count_edge(s, d.reason);
+    s->last_torque_nm = d.torque_nm;
     return d;
 }
 
@@ -149,22 +259,29 @@ int rg_safety_watchdog(rg_safety_state_t *s, const rg_limits_t *l, uint64_t now_
     if (s->estop_latched || s->last_request_ns == 0)
         return 0;
     if (now_ns - s->last_request_ns > (uint64_t)l->watchdog_us * 1000u) {
-        latch(s, RG_REASON_WATCHDOG);
+        latch(s, RG_REASON_WATCHDOG, now_ns, l);
         return 1;
     }
     return 0;
 }
 
-int rg_safety_reset(rg_safety_state_t *s, const rg_limits_t *l, const rg_sample_t *smp, uint64_t now_ns)
+int rg_safety_reset(rg_safety_state_t *s, const rg_limits_t *prescription, const rg_sample_t *smp, uint64_t now_ns)
 {
-    if (!smp->sensor_ok) return -1;
-    if (smp->angle_rad < l->rom_min_rad || smp->angle_rad > l->rom_max_rad) return -1;
+    rg_limits_t L = rg_limits_effective(s, prescription);
+    if (s->session_over) return RG_RESET_SESSION_OVER;
+    if (now_ns < s->lockout_until_ns) return RG_RESET_LOCKOUT;
+    if (!smp->sensor_ok) return RG_RESET_UNSAFE;
+    if (smp->angle_rad < L.rom_min_rad || smp->angle_rad > L.rom_max_rad) return RG_RESET_UNSAFE;
     /* only restart on a calm hand: no ongoing spasm, not moving fast */
-    if (fabs(smp->interact_nm) > l->spasm_nm) return -1;
-    if (fabs(smp->vel_rad_s) > 0.25 * l->max_vel_rad_s) return -1;
+    if (fabs(smp->interact_nm) > L.spasm_nm) return RG_RESET_UNSAFE;
+    if (fabs(smp->vel_rad_s) > 0.25 * L.max_vel_rad_s) return RG_RESET_UNSAFE;
     s->estop_latched = 0;
     s->estop_reason = RG_REASON_NONE;
     s->spasm_since_ns = 0;
     s->last_request_ns = now_ns;
-    return 0;
+    s->last_check_ns = now_ns;
+    s->last_torque_nm = 0.0;
+    s->last_reason = RG_REASON_NONE;
+    if (s->session_start_ns == 0) s->session_start_ns = now_ns ? now_ns : 1;
+    return RG_RESET_OK;
 }

@@ -14,8 +14,19 @@ typedef struct {
     rg_reason_t estop_reason;
     uint64_t    last_request_ns; /* for the watchdog */
     uint64_t    spasm_since_ns;  /* counter-torque must persist a little before we call it a spasm */
-    uint32_t    counts[RG_REASON_COUNT];
+    uint32_t    counts[RG_REASON_COUNT];   /* events (edges), not cycles */
+    /* clinical dose state */
+    uint32_t    spasm_count;
+    uint64_t    lockout_until_ns;
+    uint64_t    session_start_ns;
+    int         session_over;
+    double      last_torque_nm;
+    uint64_t    last_check_ns;
+    rg_reason_t last_reason;
 } rg_safety_state_t;
+
+/* rg_safety_reset() results */
+enum { RG_RESET_OK = 0, RG_RESET_UNSAFE = -1, RG_RESET_LOCKOUT = -2, RG_RESET_SESSION_OVER = -3 };
 
 typedef struct {
     rg_verdict_t verdict;
@@ -23,7 +34,21 @@ typedef struct {
     double       torque_nm;      /* torque actually allowed to the motor */
 } rg_decision_t;
 
+/* Starts LATCHED (reason boot): no torque until a clinician starts the session. */
 void rg_safety_init(rg_safety_state_t *s);
+
+/* Clear spasm and session counters for a new patient session. Stays latched. */
+void rg_safety_new_session(rg_safety_state_t *s);
+
+/* The limits in force now: the prescription minus any automatic derating after spasms. */
+rg_limits_t rg_limits_effective(const rg_safety_state_t *s, const rg_limits_t *l);
+
+/* 1 if every field of `next` is equal to or stricter than `cur` (and valid). Used so the AI
+ * and voice commands can only make therapy gentler; loosening needs the clinician. */
+int rg_limits_is_tightening(const rg_limits_t *next, const rg_limits_t *cur);
+
+/* Shrink a plan so it fits the limits. Returns 1 if it changed. */
+int rg_plan_fit(rg_plan_t *p, const rg_limits_t *l);
 
 /* Default limits for an adult finger MCP joint (conservative). */
 rg_limits_t rg_limits_default(void);
@@ -42,8 +67,9 @@ rg_decision_t rg_safety_check(rg_safety_state_t *s, const rg_limits_t *l,
  * Returns 1 (and latches E-stop) if the controller went silent. */
 int rg_safety_watchdog(rg_safety_state_t *s, const rg_limits_t *l, uint64_t now_ns);
 
-/* Clinician reset. Refused (returns -1) while the joint is outside its ROM,
- * the sensor is faulty, a spasm is still going on, or the hand is still moving fast. */
+/* Clinician start/reset. Returns RG_RESET_OK, or why it was refused: RG_RESET_UNSAFE (outside range,
+ * sensor fault, spasm still going on, hand moving fast), RG_RESET_LOCKOUT (rest period after a
+ * spasm), RG_RESET_SESSION_OVER (too many spasms or session time used up). */
 int rg_safety_reset(rg_safety_state_t *s, const rg_limits_t *l, const rg_sample_t *smp, uint64_t now_ns);
 
 #endif
