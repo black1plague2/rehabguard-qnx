@@ -15,7 +15,7 @@ import json
 import math
 import os
 
-MODEL = os.environ.get("RG_GEMINI_MODEL", "gemini-2.5-flash")
+MODEL = os.environ.get("RG_GEMINI_MODEL", "gemini-3.8-flash")
 LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "global")
 
 _client = None
