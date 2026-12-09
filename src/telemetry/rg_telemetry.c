@@ -34,6 +34,7 @@
 #include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/utsname.h>
 #include <sys/dispatch.h>
 #include <sys/neutrino.h>
 
@@ -41,6 +42,7 @@
 #include "../common/rg_priv.h"
 
 static int sup = -1;
+static char os_name[96] = "unknown";  /* uname of this target, so the dashboard names it from the device itself */
 static char token[65];             /* shared secret; empty = no check (development only) */
 
 /* First line of the token file, 16..64 printable characters. */
@@ -208,7 +210,7 @@ static int status_json(char *buf, size_t n)
         "\"dose\":{\"spasms\":%u,\"max_spasms\":%u,\"lockout_s\":%.1f,\"session_s\":%.1f,"
         "\"session_max_s\":%u,\"session_over\":%d},"
         "\"requests\":%llu,\"watchdog_trips\":%llu,\"rejected_msgs\":%llu,\"seq_gaps\":%u,"
-        "\"test_mode\":%d,\"controller\":\"running\",\"counts\":{",
+        "\"test_mode\":%d,\"os\":\"%s\",\"controller\":\"running\",\"counts\":{",
         (unsigned long long)(s.sample.t_ns / 1000000ULL), s.sample.angle_rad, s.sample.vel_rad_s,
         s.sample.interact_nm, s.sample.applied_nm, s.sample.sensor_ok,
         s.estop_latched, rg_reason_name((rg_reason_t)s.estop_reason),
@@ -219,7 +221,7 @@ static int status_json(char *buf, size_t n)
         s.spasm_count, s.max_spasms, s.lockout_ms / 1000.0, s.session_ms / 1000.0,
         s.session_max_s, s.session_over,
         (unsigned long long)s.requests, (unsigned long long)s.watchdog_trips,
-        (unsigned long long)s.rejected_msgs, s.seq_gaps, s.test_mode);
+        (unsigned long long)s.rejected_msgs, s.seq_gaps, s.test_mode, os_name);
     for (int i = 1; i < RG_REASON_COUNT && len > 0 && len < (int)n; i++)
         len += snprintf(buf + len, n - len, "%s\"%s\":%u", i > 1 ? "," : "",
                         rg_reason_name((rg_reason_t)i), s.counts[i]);
@@ -231,6 +233,11 @@ static int status_json(char *buf, size_t n)
 int main(int argc, char **argv)
 {
     int port = 7070, prio = 10, opt;
+    struct utsname un;
+    if (uname(&un) == 0) {
+        snprintf(os_name, sizeof os_name, "%s %s %s", un.sysname, un.release, un.machine);
+        for (char *c = os_name; *c; c++) if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) *c = ' ';
+    }
     long run_uid = -1;
     struct in_addr allowed;
     allowed.s_addr = htonl(INADDR_LOOPBACK);
