@@ -24,6 +24,7 @@ typedef struct {
     uint64_t    last_check_ns;
     rg_reason_t last_reason;
     uint64_t    last_seen_ns[RG_REASON_COUNT];   /* for event counting with a quiet time */
+    int         spasm_counted;   /* the current spasm episode has been counted */
 } rg_safety_state_t;
 
 /* rg_safety_reset() results */
@@ -38,8 +39,18 @@ typedef struct {
 /* Starts LATCHED (reason boot): no torque until a clinician starts the session. */
 void rg_safety_init(rg_safety_state_t *s);
 
-/* Clear spasm and session counters for a new patient session. Stays latched. */
-void rg_safety_new_session(rg_safety_state_t *s);
+/* Clear spasm and session counters for a new patient session. Stays latched.
+ * Refused (returns -1) while the exercise is running or during the rest after a spasm,
+ * so it can never be used to skip the rest or undo the range reduction. */
+int rg_safety_new_session(rg_safety_state_t *s, uint64_t now_ns);
+
+/* Watch the patient while the motor is stopped: a spasm during a stop still counts
+ * (rest period, range reduction). rg_safety_check() calls it when latched. */
+void rg_safety_observe(rg_safety_state_t *s, const rg_limits_t *l, const rg_sample_t *smp, uint64_t now_ns);
+
+/* Run-time limit change. Accepted (returns 1, *cur and *plan updated) only if `next` is
+ * stricter than *cur and the plan, shrunk to fit, is still a valid plan. Otherwise 0, no change. */
+int rg_limits_apply(rg_limits_t *cur, const rg_limits_t *next, rg_plan_t *plan, const rg_safety_state_t *s);
 
 /* The limits in force now: the prescription minus any automatic derating after spasms. */
 rg_limits_t rg_limits_effective(const rg_safety_state_t *s, const rg_limits_t *l);

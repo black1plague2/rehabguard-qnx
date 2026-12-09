@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "../src/common/safety.h"
+#include "../src/common/model.h"
 
 static int fails, passes;
 #define CHECK(c, n) do { if (c) passes++; else { fails++; printf("FAIL: %s (line %d)\n", n, __LINE__); } } while (0)
@@ -83,8 +84,56 @@ int main(void)
     CHECK(S.session_over, "session ends after max spasms");
     s = calm(0.6, SEC(1000));
     CHECK(rg_safety_reset(&S, &L, &s, SEC(1000)) == RG_RESET_SESSION_OVER, "reset refused once the session is over");
-    rg_safety_new_session(&S);
+    CHECK(rg_safety_new_session(&S, SEC(1000)) == 0, "new session allowed once the session is over");
     CHECK(S.estop_latched && S.spasm_count == 0 && !S.session_over, "new session: counters cleared, still latched");
+
+    /* --- a new session cannot be used to skip the rest after a spasm --- */
+    rg_safety_init(&S);
+    s = calm(0.6, MS(1));
+    rg_safety_reset(&S, &L, &s, MS(1));
+    spasm(&S, &L, SEC(2));
+    CHECK(rg_safety_new_session(&S, SEC(2) + MS(100)) != 0, "new session refused during the rest lockout");
+    CHECK(S.spasm_count == 1, "refused new session keeps the spasm count (and the derate)");
+    s = calm(0.6, SEC(2) + MS(200));
+    CHECK(rg_safety_reset(&S, &L, &s, s.t_ns) == RG_RESET_LOCKOUT, "lockout still enforced after the refused new session");
+    s = calm(0.6, SEC(2) + MS(300));
+    rg_safety_init(&S); rg_safety_reset(&S, &L, &s, s.t_ns);
+    CHECK(rg_safety_new_session(&S, s.t_ns + MS(1)) != 0, "new session refused while the exercise is running");
+
+    /* --- reset while running has no side effects; NaN sample is unsafe --- */
+    rg_safety_init(&S);
+    s = calm(0.6, MS(1));
+    rg_safety_reset(&S, &L, &s, MS(1));
+    rg_safety_check(&S, &L, &s, 0.0, MS(1));
+    s.t_ns = MS(3);
+    rg_safety_reset(&S, &L, &s, MS(3));      /* a reset spam must not feed the watchdog */
+    CHECK(rg_safety_watchdog(&S, &L, MS(1) + (uint64_t)L.watchdog_us * 1000u + MS(1)) == 1,
+          "reset while running does not refresh the watchdog");
+    rg_safety_init(&S);
+    s = calm(NAN, MS(1));
+    CHECK(rg_safety_reset(&S, &L, &s, MS(1)) == RG_RESET_UNSAFE, "NaN angle is not a calm hand");
+
+    /* --- a spasm while stopped still counts --- */
+    rg_safety_init(&S);                      /* boot latch: motor off */
+    spasm(&S, &L, SEC(1));
+    CHECK(S.spasm_count == 1 && S.counts[RG_REASON_SPASM] == 1, "spasm during a stop is counted once");
+    s = calm(0.6, SEC(1) + MS(500));
+    CHECK(rg_safety_reset(&S, &L, &s, s.t_ns) == RG_RESET_LOCKOUT, "spasm during a stop starts the rest period");
+
+    /* --- tightening limits must leave a runnable plan --- */
+    {
+        rg_limits_t cur = L, next = L;
+        rg_plan_t pl = rg_plan_default();
+        rg_safety_init(&S);
+        next.max_vel_rad_s = 0.05;           /* would need a 100 s rep: not a valid plan */
+        CHECK(rg_limits_apply(&cur, &next, &pl, &S) == 0, "tightening that leaves no valid plan is refused");
+        CHECK(cur.max_vel_rad_s == L.max_vel_rad_s, "refused tightening changes nothing");
+        next = L; next.max_torque_nm = 0.4; next.rom_max_rad = 1.1;
+        CHECK(rg_limits_apply(&cur, &next, &pl, &S) == 1 && rg_plan_valid(&pl, &cur) == 0,
+              "accepted tightening leaves a valid plan");
+        next = cur; next.max_torque_nm = 0.9;
+        CHECK(rg_limits_apply(&cur, &next, &pl, &S) == 0, "loosening refused");
+    }
 
     /* --- session time cap --- */
     rg_safety_init(&S);

@@ -44,14 +44,17 @@ void rg_safety_init(rg_safety_state_t *s)
     s->last_reason = RG_REASON_BOOT;
 }
 
-void rg_safety_new_session(rg_safety_state_t *s)
+int rg_safety_new_session(rg_safety_state_t *s, uint64_t now_ns)
 {
+    if (!s->estop_latched) return -1;                 /* stop first */
+    if (now_ns < s->lockout_until_ns) return -1;      /* the rest after a spasm always runs out */
     s->spasm_count = 0;
-    s->lockout_until_ns = 0;
+    s->spasm_counted = 0;
     s->session_start_ns = 0;
     s->session_over = 0;
     s->estop_latched = 1;
     s->estop_reason = RG_REASON_BOOT;
+    return 0;
 }
 
 rg_limits_t rg_limits_default(void)
@@ -145,15 +148,29 @@ int rg_plan_valid(const rg_plan_t *p, const rg_limits_t *l)
 int rg_plan_fit(rg_plan_t *p, const rg_limits_t *l)
 {
     rg_plan_t o = *p;
-    double lo = l->rom_min_rad + PLAN_HEADROOM * l->rom_margin_rad;
-    double hi = l->rom_max_rad - PLAN_HEADROOM * l->rom_margin_rad;
+    /* 1e-9 inside the bound so rounding can never put a fitted plan on the wrong side */
+    double lo = l->rom_min_rad + PLAN_HEADROOM * l->rom_margin_rad + 1e-9;
+    double hi = l->rom_max_rad - PLAN_HEADROOM * l->rom_margin_rad - 1e-9;
     if (p->target_min_rad < lo) p->target_min_rad = lo;
     if (p->target_max_rad > hi) p->target_max_rad = hi;
     if (p->target_max_rad - p->target_min_rad < 0.05) p->target_min_rad = p->target_max_rad - 0.05;
     double peak = 0.5 * (p->target_max_rad - p->target_min_rad) * M_TAU / p->period_s;
     double lim = PLAN_SPEED_FRACTION * l->max_vel_rad_s;
     if (peak > lim) p->period_s = p->period_s * peak / lim + 0.01;
+    if (p->period_s > 30.0) p->period_s = 30.0;      /* may leave the plan invalid: callers check */
     return memcmp(&o, p, sizeof o) != 0;
+}
+
+int rg_limits_apply(rg_limits_t *cur, const rg_limits_t *next, rg_plan_t *plan, const rg_safety_state_t *s)
+{
+    if (!rg_limits_is_tightening(next, cur)) return 0;
+    rg_plan_t p = *plan;
+    rg_limits_t eff = rg_limits_effective(s, next);
+    rg_plan_fit(&p, &eff);
+    if (rg_plan_valid(&p, &eff) != 0) return 0;
+    *cur = *next;
+    *plan = p;
+    return 1;
 }
 
 /* Count each event once, not once per control cycle: a rule that keeps firing, or flickers
@@ -169,17 +186,21 @@ static void count_edge(rg_safety_state_t *s, rg_reason_t r, uint64_t now_ns)
     s->last_reason = r;
 }
 
+static void record_spasm(rg_safety_state_t *s, const rg_limits_t *l, uint64_t now_ns)
+{
+    s->spasm_count++;
+    s->spasm_counted = 1;
+    s->lockout_until_ns = now_ns + (uint64_t)(l->rest_after_spasm_s * 1e9);
+    if (s->spasm_count >= l->max_spasms) s->session_over = 1;
+}
+
 static rg_decision_t latch(rg_safety_state_t *s, rg_reason_t why, uint64_t now_ns, const rg_limits_t *l)
 {
     rg_decision_t d = { RG_ESTOP, why, 0.0 };
     if (!s->estop_latched) {
         s->estop_latched = 1;
         s->estop_reason = why;
-        if (why == RG_REASON_SPASM) {
-            s->spasm_count++;
-            s->lockout_until_ns = now_ns + (uint64_t)(l->rest_after_spasm_s * 1e9);
-            if (s->spasm_count >= l->max_spasms) s->session_over = 1;
-        }
+        if (why == RG_REASON_SPASM) record_spasm(s, l, now_ns);
         if (why == RG_REASON_SESSION_END) s->session_over = 1;
     }
     count_edge(s, why, now_ns);
@@ -199,6 +220,7 @@ rg_decision_t rg_safety_check(rg_safety_state_t *s, const rg_limits_t *prescript
     s->last_check_ns = now_ns;
 
     if (s->estop_latched) {
+        rg_safety_observe(s, prescription, smp, now_ns);
         d.verdict = RG_ESTOP; d.reason = s->estop_reason; d.torque_nm = 0.0;
         s->last_torque_nm = 0.0;
         return d;
@@ -279,12 +301,33 @@ int rg_safety_watchdog(rg_safety_state_t *s, const rg_limits_t *l, uint64_t now_
     return 0;
 }
 
+void rg_safety_observe(rg_safety_state_t *s, const rg_limits_t *prescription, const rg_sample_t *smp, uint64_t now_ns)
+{
+    if (!s->estop_latched) return;                   /* while running, rg_safety_check does this */
+    if (!smp->sensor_ok || !isfinite(smp->interact_nm)) return;
+    rg_limits_t L = rg_limits_effective(s, prescription);
+    if (fabs(smp->interact_nm) > L.spasm_nm) {
+        if (s->spasm_since_ns == 0)
+            s->spasm_since_ns = now_ns ? now_ns : 1;
+        else if (!s->spasm_counted && now_ns - s->spasm_since_ns >= SPASM_HOLD_NS) {
+            record_spasm(s, &L, now_ns);
+            s->estop_reason = RG_REASON_SPASM;
+            count_edge(s, RG_REASON_SPASM, now_ns);
+        }
+    } else {
+        s->spasm_since_ns = 0;
+        s->spasm_counted = 0;
+    }
+}
+
 int rg_safety_reset(rg_safety_state_t *s, const rg_limits_t *prescription, const rg_sample_t *smp, uint64_t now_ns)
 {
     rg_limits_t L = rg_limits_effective(s, prescription);
+    if (!s->estop_latched) return RG_RESET_OK;       /* already running: no side effects */
     if (s->session_over) return RG_RESET_SESSION_OVER;
     if (now_ns < s->lockout_until_ns) return RG_RESET_LOCKOUT;
-    if (!smp->sensor_ok) return RG_RESET_UNSAFE;
+    double sv[] = { smp->angle_rad, smp->vel_rad_s, smp->interact_nm };
+    if (!smp->sensor_ok || !finite_all(sv, 3)) return RG_RESET_UNSAFE;
     if (smp->angle_rad < L.rom_min_rad || smp->angle_rad > L.rom_max_rad) return RG_RESET_UNSAFE;
     /* only restart on a calm hand: no ongoing spasm, not moving fast */
     if (fabs(smp->interact_nm) > L.spasm_nm) return RG_RESET_UNSAFE;
@@ -292,6 +335,7 @@ int rg_safety_reset(rg_safety_state_t *s, const rg_limits_t *prescription, const
     s->estop_latched = 0;
     s->estop_reason = RG_REASON_NONE;
     s->spasm_since_ns = 0;
+    s->spasm_counted = 0;
     s->last_request_ns = now_ns;
     s->last_check_ns = now_ns;
     s->last_torque_nm = 0.0;
