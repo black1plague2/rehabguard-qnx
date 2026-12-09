@@ -192,8 +192,13 @@ int main(int argc, char **argv)
 
     rg_plant_init(&plant);
 
-    dispatch_t *dpp = dispatch_create();
-    if (!dpp) { perror("dispatch_create"); return 1; }
+    /* Our own channel WITHOUT _NTO_CHF_UNBLOCK: when the supervisor's call times out
+     * (TimerTimeout on SEND|REPLY), the kernel frees it at once, even if this process is stuck.
+     * With the default resmgr channel the supervisor would stay reply-blocked on a hung plant. */
+    int chid = ChannelCreate(_NTO_CHF_DISCONNECT);
+    if (chid == -1) { perror("ChannelCreate"); return 1; }
+    dispatch_t *dpp = dispatch_create_channel(chid, 0);
+    if (!dpp) { perror("dispatch_create_channel"); return 1; }
 
     iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &connect_funcs, _RESMGR_IO_NFUNCS, &io_funcs);
     io_funcs.read   = io_read;

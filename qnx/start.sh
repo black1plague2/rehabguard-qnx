@@ -16,12 +16,13 @@ SUP_UID=1101; CTL_UID=1102; TEL_UID=1103
 WD=${RG_WATCHDOG_US:-5000}
 TEST=""; [ "${RG_TEST:-0}" = "1" ] && TEST="-T"
 PEER=""; [ -n "$RG_PEER" ] && PEER="-a $RG_PEER"
+KEY=""; [ -f $D/etc/token ] && KEY="-K $D/etc/token"   # dashboard shared secret (made by deploy.sh)
 
 slay -f rg-telemetry rg-controller rg-supervisor rg-plant 2>/dev/null
 
 if [ "${RG_SLM:-1}" = "1" ] && command -v slm >/dev/null 2>&1; then
     echo "starting under SLM (watchdog ${WD} us${TEST:+, TEST MODE})"
-    sed -e "s/@WD@/$WD/" -e "s/@TEST@/$TEST/" -e "s/@PEER@/$PEER/" \
+    sed -e "s/@WD@/$WD/" -e "s/@TEST@/$TEST/" -e "s/@PEER@/$PEER/" -e "s|@KEY@|$KEY|" \
         $D/etc/rehabguard-slm.xml > /tmp/rehabguard-slm.xml
     slm -V /tmp/rehabguard-slm.xml &
 else
@@ -31,5 +32,5 @@ else
     on -p 60 $D/bin/rg-supervisor -p 60 -w $WD -U $SUP_UID -c $CTL_UID -m $TEL_UID $TEST &
     waitfor /dev/name/local/rehabguard_supervisor 5
     ( while true; do on -p 50 $D/bin/rg-controller -p 50 -U $CTL_UID; echo "rg-controller exited, restarting"; sleep 1; done ) &
-    on -p 10 $D/bin/rg-telemetry -p 10 -U $TEL_UID $PEER &
+    on -p 10 $D/bin/rg-telemetry -p 10 -U $TEL_UID $PEER $KEY &
 fi

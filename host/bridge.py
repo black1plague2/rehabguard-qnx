@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import queue
+import secrets
 import socket
 import subprocess
 import sys
@@ -107,10 +108,11 @@ class Hub:
 class TargetSource:
     """Talks to rg-telemetry on the QNX target over TCP."""
 
-    def __init__(self, hub, addr, ssh=None):
-        self.hub, self.addr, self.ssh = hub, addr, ssh
+    def __init__(self, hub, addr, ssh=None, token=""):
+        self.hub, self.addr, self.ssh, self.token = hub, addr, ssh, token
         self.sock = None
         self.replies = queue.Queue()
+        self.cmd_lock = threading.Lock()   # one command at a time, so replies cannot get mixed up
         self.label = f"QNX 8.0 target {addr[0]}:{addr[1]}"
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -119,6 +121,8 @@ class TargetSource:
             try:
                 s = socket.create_connection(self.addr, timeout=5)
                 s.settimeout(None)
+                if self.token:   # rg-telemetry -K: the first line must prove we hold the shared secret
+                    s.sendall((json.dumps({"auth": self.token}, separators=(",", ":")) + "\n").encode())
                 self.sock = s
                 self.hub.event("link", f"Connected to {self.label}")
                 buf = b""
@@ -166,13 +170,16 @@ class TargetSource:
                          "source": cmd.get("source", "clinician")}}.get(cmd["cmd"])
         if line is None:
             return {"ok": 0, "error": "unknown command"}
-        while not self.replies.empty():
-            self.replies.get_nowait()
-        self.sock.sendall((json.dumps(line) + "\n").encode())
-        try:
-            return self.replies.get(timeout=2.0)
-        except queue.Empty:
-            return {"ok": 0, "error": "no reply from target"}
+        with self.cmd_lock:
+            while not self.replies.empty():
+                self.replies.get_nowait()
+            try:
+                self.sock.sendall((json.dumps(line) + "\n").encode())
+                return self.replies.get(timeout=2.0)
+            except (OSError, AttributeError):
+                return {"ok": 0, "error": "not connected"}
+            except queue.Empty:
+                return {"ok": 0, "error": "no reply from target"}
 
 
 class SimSource:
@@ -236,10 +243,30 @@ def clean_cmd(req):
     return out
 
 
-def make_handler(hub, src):
+def make_handler(hub, src, port):
+    # Defence against other web pages and DNS rebinding: requests must name this server in
+    # Host (and Origin, if sent), and state-changing requests must carry a per-run token that
+    # only our own page knows.
+    ui_token = secrets.token_urlsafe(24)
+    hosts = {f"localhost:{port}", f"127.0.0.1:{port}"}
+    origins = {f"http://{h}" for h in hosts}
+
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
+
+        def _trusted(self, need_token):
+            if self.headers.get("Host", "") not in hosts:
+                return False
+            origin = self.headers.get("Origin")
+            if origin is not None and origin not in origins:
+                return False
+            if need_token:
+                if not (self.headers.get("Content-Type", "").split(";")[0].strip() == "application/json"):
+                    return False
+                if not secrets.compare_digest(self.headers.get("X-RG-Token", ""), ui_token):
+                    return False
+            return True
 
         def _json(self, obj, code=200):
             body = json.dumps(obj).encode()
@@ -250,6 +277,8 @@ def make_handler(hub, src):
             self.wfile.write(body)
 
         def do_GET(self):
+            if not self._trusted(need_token=False):
+                return self._json({"error": "forbidden"}, 403)
             if self.path == "/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -273,6 +302,8 @@ def make_handler(hub, src):
                 return
             ctype = {"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}.get(f.suffix[1:], "application/octet-stream")
             body = f.read_bytes()
+            if f.name == "index.html":
+                body = body.replace(b"__RG_UI_TOKEN__", ui_token.encode())
             self.send_response(200)
             self.send_header("Content-Type", ctype + "; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -280,11 +311,20 @@ def make_handler(hub, src):
             self.wfile.write(body)
 
         def do_POST(self):
-            n = int(self.headers.get("Content-Length") or 0)
+            if not self._trusted(need_token=True):
+                return self._json({"error": "forbidden"}, 403)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self._json({"error": "bad length"}, 400)
+            if n < 0 or n > 65536:
+                return self._json({"error": "bad length"}, 400)
             try:
                 req = json.loads(self.rfile.read(n) or b"{}")
             except ValueError:
                 return self._json({"error": "bad json"}, 400)
+            if not isinstance(req, dict):
+                return self._json({"error": "expected a JSON object"}, 400)
 
             if self.path == "/api/cmd":
                 try:
@@ -294,7 +334,8 @@ def make_handler(hub, src):
                 rep = src.command(req)
                 labels = {"spasm": "Fault injected: spasm", "freeze": "Fault injected: encoder freeze",
                           "unfreeze": "Encoder restored", "kill": "Controller process killed",
-                          "new_session": "New patient session: spasm count and session timer cleared",
+                          "new_session": ("New patient session: spasm count and session timer cleared" if rep.get("ok")
+                                          else "New session REFUSED (stop the exercise and let the rest period finish)"),
                           "reset": "Clinician start/resume " + ("accepted" if rep.get("ok") else
                                    "REFUSED (" + {"lockout": "rest period after a spasm",
                                                   "session_over": "session dose used up"}.get(rep.get("code"),
@@ -349,6 +390,8 @@ def main():
     ap.add_argument("--ssh", help="user@ip of the QNX target, used only to kill the controller in demos")
     ap.add_argument("--sim", action="store_true", help="use the host simulator instead of a QNX target")
     ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--token-file", default=os.environ.get("RG_TOKEN_FILE", str(Path.home() / ".config" / "rehabguard" / "token")),
+                    help="shared secret for rg-telemetry -K (qnx/deploy.sh creates it)")
     a = ap.parse_args()
 
     hub = Hub()
@@ -359,11 +402,15 @@ def main():
         src = SimSource(hub, exe)
     elif a.target:
         host, port = a.target.rsplit(":", 1)
-        src = TargetSource(hub, (host, int(port)), a.ssh)
+        tf = Path(a.token_file)
+        token = tf.read_text().strip() if tf.is_file() else ""
+        if not token:
+            print(f"warning: no token at {tf}; rg-telemetry started with -K will refuse this bridge")
+        src = TargetSource(hub, (host, int(port)), a.ssh, token)
     else:
         sys.exit("use --target host:port or --sim")
 
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(hub, src))
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(hub, src, a.port))
     print(f"RehabGuard dashboard: http://localhost:{a.port}  ({src.label})")
     srv.serve_forever()
 

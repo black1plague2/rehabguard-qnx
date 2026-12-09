@@ -80,7 +80,7 @@ gcc -std=c99 -O2 -o build/host/hostsim tools/hostsim.c src/common/safety.c src/c
 python3 host/bridge.py --sim        # open http://localhost:8080
 ```
 
-Tests: `make test-host` runs 56 checks, including a 20-second closed-loop exercise with zero false stops, a spasm that is stopped within 60 ms of onset, and the rest, range and session rules.
+Tests: `make test-host` runs 69 checks, including a 20-second closed-loop exercise with zero false stops, a spasm that is stopped within 60 ms of onset, and the rest, range and session rules.
 
 ## What this is not
 

@@ -16,7 +16,8 @@
  *               {"cmd":"inject","kind":"freeze"} / {"cmd":"inject","kind":"unfreeze"}
  *
  * Options: -P port (7070), -p prio (10), -a allowed_peer_ipv4 (default: loopback only),
- *          -U uid (drop root after binding the port)
+ *          -U uid (drop root after binding the port), -K token_file (clients must send
+ *          {"auth":"<token>"} as their first line; only then may they replace the current client)
  */
 #include <errno.h>
 #include <math.h>
@@ -26,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -39,6 +41,37 @@
 #include "../common/rg_priv.h"
 
 static int sup = -1;
+static char token[65];             /* shared secret; empty = no check (development only) */
+
+/* First line of the token file, 16..64 printable characters. */
+static int load_token(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    char buf[128];
+    int ok = fgets(buf, sizeof buf, f) != NULL;
+    fclose(f);
+    if (!ok) return -1;
+    size_t n = strcspn(buf, "\r\n");
+    if (n < 16 || n > 64) return -1;
+    for (size_t i = 0; i < n; i++)
+        if (buf[i] <= ' ' || buf[i] == '"' || buf[i] == '\\' || buf[i] > '~') return -1;
+    memcpy(token, buf, n);
+    token[n] = 0;
+    return 0;
+}
+
+/* The first line of a connection must be exactly {"auth":"<token>"}. Constant-time compare. */
+static int auth_line_ok(const char *line)
+{
+    char want[96];
+    int n = snprintf(want, sizeof want, "{\"auth\":\"%s\"}", token);
+    size_t ln = strcspn(line, "\r");
+    if (n < 0 || ln != (size_t)n) return 0;
+    unsigned diff = 0;
+    for (int i = 0; i < n; i++) diff |= (unsigned)(line[i] ^ want[i]);
+    return diff == 0;
+}
 
 static void ensure_sup(void)
 {
@@ -97,8 +130,9 @@ static void handle_cmd(int fd, const char *line)
     char out[160];
     if (strstr(line, "\"new_session\"")) {
         rg_simple_req_t r = { { RG_MSG_NEW_SESSION, 0, 0 } };
-        int rc = send_sup(&r, sizeof r, NULL, 0);
-        snprintf(out, sizeof out, "{\"event\":\"new_session\",\"ok\":%d}\n", rc == 0);
+        rg_set_plan_rep_t rep = { 0, 0 };
+        int rc = send_sup(&r, sizeof r, &rep, sizeof rep);
+        snprintf(out, sizeof out, "{\"event\":\"new_session\",\"ok\":%d}\n", rc == 0 && rep.accepted);
         reply_line(fd, out);
     } else if (strstr(line, "\"reset\"")) {
         rg_simple_req_t r = { { RG_MSG_RESET, 0, 0 } };
@@ -200,8 +234,10 @@ int main(int argc, char **argv)
     long run_uid = -1;
     struct in_addr allowed;
     allowed.s_addr = htonl(INADDR_LOOPBACK);
-    while ((opt = getopt(argc, argv, "P:p:a:U:")) != -1) {
+    const char *token_path = NULL;
+    while ((opt = getopt(argc, argv, "P:p:a:U:K:")) != -1) {
         if (opt == 'U') run_uid = atol(optarg);
+        if (opt == 'K') token_path = optarg;
         if (opt == 'P') port = atoi(optarg);
         if (opt == 'p') prio = atoi(optarg);
         if (opt == 'a' && inet_pton(AF_INET, optarg, &allowed) != 1) {
@@ -210,9 +246,15 @@ int main(int argc, char **argv)
         }
     }
     if (port < 1 || port > 65535 || prio < 1 || prio > 254) {
-        fprintf(stderr, "usage: rg-telemetry [-P port] [-p prio] [-a allowed_peer_ipv4]\n");
+        fprintf(stderr, "usage: rg-telemetry [-P port] [-p prio] [-a allowed_peer_ipv4] [-K token_file] [-U uid]\n");
         return 2;
     }
+    /* Read the shared secret while still root (the file is root-only), before dropping privileges. */
+    if (token_path && load_token(token_path) != 0) {
+        fprintf(stderr, "rg-telemetry: token file %s missing or shorter than 16 characters\n", token_path);
+        return 2;
+    }
+    if (!token[0]) fprintf(stderr, "rg-telemetry: WARNING no -K token file: any allowed peer may send commands\n");
     signal(SIGPIPE, SIG_IGN);       /* a dashboard that disconnects must not kill us */
 
     struct sched_param sp = { .sched_priority = prio };
@@ -234,7 +276,11 @@ int main(int argc, char **argv)
     inet_ntop(AF_INET, &allowed, ip, sizeof ip);
     fprintf(stderr, "rg-telemetry: listening on tcp/%d (prio %d), accepting only %s and loopback\n", port, prio, ip);
 
-    int cli = -1;
+    int cli = -1;                  /* the authenticated dashboard */
+    int pend = -1;                 /* a new connection that has not proved the token yet */
+    time_t pend_since = 0;
+    char pbuf[160];
+    size_t pbuf_len = 0;
     char in[512];
     size_t in_len = 0;
     char out[2048];
@@ -245,6 +291,7 @@ int main(int argc, char **argv)
         FD_SET(ls, &rf);
         int maxfd = ls;
         if (cli >= 0) { FD_SET(cli, &rf); if (cli > maxfd) maxfd = cli; }
+        if (pend >= 0) { FD_SET(pend, &rf); if (pend > maxfd) maxfd = pend; }
         struct timeval tv = { 0, 20000 };             /* 50 Hz */
         int r = select(maxfd + 1, &rf, NULL, NULL, &tv);
         if (r < 0 && errno != EINTR) { perror("select"); break; }
@@ -259,14 +306,37 @@ int main(int argc, char **argv)
                     fprintf(stderr, "rg-telemetry: refused connection from %s\n", ip);
                     close(c);
                 } else {
-                    if (cli >= 0) close(cli);          /* newest allowed client wins */
-                    cli = c; in_len = 0;
-                    setsockopt(cli, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+                    if (pend >= 0) close(pend);        /* one pending handshake at a time */
+                    pend = c; pbuf_len = 0; pend_since = time(NULL);
                     struct timeval sto = { 0, 200000 };  /* a stalled client cannot block us long */
-                    setsockopt(cli, SOL_SOCKET, SO_SNDTIMEO, &sto, sizeof sto);
-                    fprintf(stderr, "rg-telemetry: client connected\n");
+                    setsockopt(pend, SOL_SOCKET, SO_SNDTIMEO, &sto, sizeof sto);
+                    if (!token[0]) goto promote;       /* no token configured (development) */
                 }
             }
+        }
+        if (pend >= 0 && time(NULL) - pend_since > 2) {   /* must authenticate within 2 s */
+            close(pend); pend = -1;
+        }
+        if (r > 0 && pend >= 0 && FD_ISSET(pend, &rf)) {
+            ssize_t k = read(pend, pbuf + pbuf_len, sizeof pbuf - 1 - pbuf_len);
+            if (k <= 0) { close(pend); pend = -1; continue; }
+            pbuf_len += (size_t)k;
+            pbuf[pbuf_len] = 0;
+            char *nl = strchr(pbuf, '\n');
+            if (!nl && pbuf_len < sizeof pbuf - 1) continue;
+            if (nl) *nl = 0;
+            if (!nl || !auth_line_ok(pbuf)) {
+                fprintf(stderr, "rg-telemetry: client failed the token check\n");
+                close(pend); pend = -1;
+                continue;
+            }
+        promote:
+            /* only an authenticated client may replace the current one */
+            if (cli >= 0) close(cli);
+            cli = pend; pend = -1; in_len = 0;
+            setsockopt(cli, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+            fprintf(stderr, "rg-telemetry: client connected%s\n", token[0] ? " (token ok)" : "");
+            continue;
         }
         if (r > 0 && cli >= 0 && FD_ISSET(cli, &rf)) {
             ssize_t k = read(cli, in + in_len, sizeof in - 1 - in_len);

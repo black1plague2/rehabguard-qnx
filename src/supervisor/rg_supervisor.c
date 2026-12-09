@@ -161,6 +161,12 @@ static void on_torque(int rcvid, const rg_torque_req_t *req, const struct _msg_i
     int was_latched = safety.estop_latched;
     rg_decision_t d = rg_safety_check(&safety, &limits, &rep.sample, req->torque_nm, now_ns());
     apply_torque(d.torque_nm);
+    if (safety.estop_latched) {
+        /* the drive may have failed inside apply_torque: never report torque we could not apply */
+        d.verdict = RG_ESTOP;
+        d.reason = safety.estop_reason;
+        d.torque_nm = 0.0;
+    }
     if (!was_latched && safety.estop_latched)
         log_event("E-STOP %s", rg_reason_name(safety.estop_reason));
 
@@ -183,8 +189,13 @@ static void on_tick(void)
         st.watchdog_trips++;
         log_event("E-STOP watchdog: controller silent");
     }
-    if (safety.estop_latched)
+    if (safety.estop_latched) {
+        /* keep watching the patient while stopped: a spasm now still starts the rest period */
+        rg_sample_t smp;
+        read_sample(&smp);
+        rg_safety_observe(&safety, &limits, &smp, t);
         apply_torque(0.0);   /* keep the drive's own timeout from ever being the only guard */
+    }
 }
 
 static void fill_status(void)
@@ -246,14 +257,13 @@ static void on_command(int rcvid, const msg_t *msg, const struct _msg_info *info
         nl.rom_max_rad = msg->limits.rom_max_rad;
         nl.max_torque_nm = msg->limits.max_torque_nm;
         nl.max_vel_rad_s = msg->limits.max_vel_rad_s;
-        if (rg_limits_is_tightening(&nl, &limits)) {
-            limits = nl;
+        if (rg_limits_apply(&limits, &nl, &plan, &safety)) {   /* stricter, and a valid plan still fits */
             rep.accepted = 1;
-            refit_plan();
+            plan_gen++;
         }
         log_event("limits from %s: range to %.2f rad, torque %.2f Nm, speed %.2f rad/s -> %s",
                   msg->limits.source ? "AI" : "clinician", nl.rom_max_rad, nl.max_torque_nm,
-                  nl.max_vel_rad_s, rep.accepted ? "ACCEPTED (stricter)" : "REJECTED (may only tighten)");
+                  nl.max_vel_rad_s, rep.accepted ? "ACCEPTED (stricter)" : "REJECTED (may only tighten, and must leave a valid plan)");
         MsgReply(rcvid, EOK, &rep, sizeof rep);
         return;
     }
@@ -270,14 +280,18 @@ static void on_command(int rcvid, const msg_t *msg, const struct _msg_info *info
         MsgReply(rcvid, EOK, &rep, sizeof rep);
         return;
     }
-    case RG_MSG_NEW_SESSION:
-        rg_safety_new_session(&safety);
-        limits = rx;                 /* a new session starts from the prescription again */
-        plan = rg_plan_default();
-        plan_gen++;
-        log_event("new patient session");
-        MsgReply(rcvid, EOK, NULL, 0);
+    case RG_MSG_NEW_SESSION: {
+        rg_set_plan_rep_t rep = { 0, 0 };
+        if (rg_safety_new_session(&safety, now_ns()) == 0) {   /* refused while running or resting */
+            limits = rx;             /* a new session starts from the prescription again */
+            plan = rg_plan_default();
+            plan_gen++;
+            rep.accepted = 1;
+        }
+        log_event("new patient session %s", rep.accepted ? "started" : "refused (running, or rest period)");
+        MsgReply(rcvid, EOK, &rep, sizeof rep);
         return;
+    }
     case RG_MSG_INJECT: {
         if (!test_mode) { reject(rcvid, EPERM, "fault injection outside test mode", info); return; }
         if (info->srcmsglen < sizeof msg->inject) { reject(rcvid, EBADMSG, "short inject", info); return; }

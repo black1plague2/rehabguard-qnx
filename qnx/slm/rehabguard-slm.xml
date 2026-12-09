@@ -5,7 +5,7 @@
   joint at zero torque (latched stop) until a clinician restarts the exercise.
   If the supervisor itself dies, the drive-level 20 ms torque timeout in rg-plant
   takes over.
-  @WD@, @TEST@ and @PEER@ are filled in by qnx/start.sh.
+  @WD@, @TEST@, @PEER@ and @KEY@ are filled in by qnx/start.sh.
   UNVERIFIED: element names to be checked against the QNX 8.0 SLM reference on the
   first target run (docs/SETUP.md). start.sh falls back to a plain launcher (RG_SLM=0).
 -->
@@ -32,7 +32,7 @@
 
   <SLM:component name="rg-telemetry">
     <SLM:command>/data/rehabguard/bin/rg-telemetry</SLM:command>
-    <SLM:args>-p 10 -U 1103 @PEER@</SLM:args>
+    <SLM:args>-p 10 -U 1103 @PEER@ @KEY@</SLM:args>
     <SLM:depend>rg-supervisor</SLM:depend>
   </SLM:component>
 </SLM:system>

@@ -181,7 +181,9 @@ function frame() { drawGauge(); drawChart(); requestAnimationFrame(frame); }
 
 /* ---------- actions ---------- */
 async function post(path, body) {
-  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const token = document.querySelector('meta[name="rg-token"]').content;
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-RG-Token": token },
+                                body: JSON.stringify(body || {}) });
   return r.json();
 }
 function bind(id, fn) {

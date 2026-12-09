@@ -28,7 +28,7 @@ mkqnximage --getip           # prints the target IP
 ```sh
 git clone <this repo> && cd rehabguard
 make                          # build/x86_64/rg-plant, rg-supervisor, rg-controller, rg-telemetry
-make test-host                # safety rules + closed-loop tests on the host (56 checks)
+make test-host                # safety rules + closed-loop tests on the host (69 checks)
 make test-qnx                 # same tests built for QNX; run build/x86_64/rg-tests and rg-dose-tests on the target
 ```
 
@@ -42,6 +42,7 @@ ssh root@<target-ip> slog2info -b supervisor   # the supervisor's safety log
 
 - `RG_TEST=1` turns on fault injection for the demo. Leave it out and the supervisor refuses it.
 - `RG_PEER` is the one remote address telemetry accepts. Without it, only connections from the target itself are allowed.
+- `deploy.sh` creates a random shared secret in `~/.config/rehabguard/token` (outside the repo) and copies it to the target. `host/bridge.py` reads the same file and sends it first; telemetry refuses clients without it.
 - The watchdog defaults to 20 ms in `deploy.sh` because QEMU is not real time. On real hardware use `RG_WATCHDOG_US=5000`.
 - `RG_SLM=0` skips SLM and uses the plain launcher, which restarts the controller with a shell loop.
 

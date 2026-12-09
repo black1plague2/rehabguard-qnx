@@ -97,9 +97,9 @@ int main(void)
             }
             printf("{\"event\":\"reset\",\"ok\":%d,\"code\":\"%s\"}\n", rc == RG_RESET_OK, reset_code(rc));
         } else if (strncmp(line, "new_session", 11) == 0) {
-            rg_safety_new_session(&S);
-            plan = rg_plan_default(); plan_gen++;
-            printf("{\"event\":\"new_session\",\"ok\":1}\n");
+            int ok = rg_safety_new_session(&S, t_ns) == 0;     /* refused while running or resting */
+            if (ok) { L = rg_limits_default(); plan = rg_plan_default(); plan_gen++; }
+            printf("{\"event\":\"new_session\",\"ok\":%d}\n", ok);
         } else if (sscanf(line, "spasm %lf %lf", &a, &b) == 2) {
             int ok = isfinite(a) && isfinite(b) && fabs(a) <= 2.0 && b > 0.0 && b <= 5.0;
             if (ok) rg_plant_inject_spasm(&pl, a, b);
@@ -125,12 +125,8 @@ int main(void)
             rg_limits_t nl = L;
             nl.rom_max_rad = a; nl.max_torque_nm = b; nl.max_vel_rad_s = p;
             /* at run time limits may only get stricter, whoever asks (as on the QNX supervisor) */
-            int ok = rg_limits_is_tightening(&nl, &L);
-            if (ok) {
-                L = nl;
-                rg_limits_t E = rg_limits_effective(&S, &L);
-                if (rg_plan_fit(&plan, &E)) plan_gen++;
-            }
+            int ok = rg_limits_apply(&L, &nl, &plan, &S);   /* stricter, and a valid plan still fits */
+            if (ok) plan_gen++;
             printf("{\"event\":\"limits\",\"accepted\":%d,\"source\":\"%s\"}\n", ok, ai ? "ai" : "clinician");
         } else {
             printf("{\"event\":\"error\",\"msg\":\"unknown command\"}\n");

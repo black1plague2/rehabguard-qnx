@@ -10,6 +10,7 @@
 #ifndef RG_PRIV_H
 #define RG_PRIV_H
 
+#include <stddef.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -17,6 +18,7 @@
 static inline int rg_drop_privileges(long uid)
 {
     if (uid < 0) return 0;
+    if (setgroups(0, NULL) == -1) return -1;        /* drop root's supplementary groups too */
     if (setgid((gid_t)uid) == -1) return -1;
     if (setuid((uid_t)uid) == -1) return -1;
     if (uid != 0 && setuid(0) != -1) return -1;   /* must not be able to become root again */
