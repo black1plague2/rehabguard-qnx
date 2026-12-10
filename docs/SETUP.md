@@ -30,7 +30,7 @@ mkqnximage --getip           # prints the target IP
 ```sh
 git clone <this repo> && cd rehabguard
 make                          # build/x86_64/rg-plant, rg-supervisor, rg-controller, rg-telemetry
-make test-host                # safety rules + closed-loop tests on the host (131 C checks plus 11 Python tests; prints the C total)
+make test-host                # safety rules + closed loop tests on the host (131 C checks plus 11 Python tests; prints the C total)
 make test-qnx                 # same tests built for QNX; run build/x86_64/rg-tests and rg-dose-tests on the target
 ```
 

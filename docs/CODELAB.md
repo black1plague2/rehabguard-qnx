@@ -8,9 +8,9 @@ You will build three small programs:
 2. **A safety supervisor** that owns the motor. Nobody else may drive it.
 3. **A controller** that asks the supervisor for torque 1,000 times a second, and can crash without the motor running away.
 
-By the end you will have used the three ideas that make QNX different from a general-purpose OS: **resource managers**, **synchronous message passing** and **pulses**.
+By the end you will have used the three ideas that make QNX different from a general purpose OS: **resource managers**, **synchronous message passing** and **pulses**.
 
-> This codelab is a cut-down version of [RehabGuard](../README.md). The full code is in `src/`.
+> This codelab is a cut down version of [RehabGuard](../README.md). The full code is in `src/`.
 
 ## What you need
 
@@ -54,7 +54,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     int st = iofunc_devctl_default(ctp, msg, ocb);
     if (st != _RESMGR_DEFAULT) return st;
     if (msg->i.dcmd != DCMD_MOTOR_SET) return ENOSYS;
-    if (!(ocb->ioflag & _IO_FLAG_WR)) return EPERM;     /* read-only openers can't drive it */
+    if (!(ocb->ioflag & _IO_FLAG_WR)) return EPERM;     /* read only openers can't drive it */
     memcpy(&torque, _DEVCTL_DATA(msg->i), sizeof torque);
     memset(&msg->o, 0, sizeof msg->o);
     return _RESMGR_PTR(ctp, &msg->o, sizeof msg->o);
@@ -135,11 +135,11 @@ int main(void)
 }
 ```
 
-**Why this design is safe:** `MsgSend` is synchronous. The client is blocked until the supervisor replies, so there is no queue of stale commands. And the supervisor runs at the client's priority while it handles the request (priority inheritance), so a high-priority control loop is never stuck behind low-priority work.
+**Why this design is safe:** `MsgSend` is synchronous. The client is blocked until the supervisor replies, so there is no queue of stale commands. And the supervisor runs at the client's priority while it handles the request (priority inheritance), so a high priority control loop is never stuck behind low priority work.
 
 ## Step 3: A 1 kHz controller driven by a timer pulse (10 min)
 
-A **pulse** is a tiny, non-blocking message. The kernel can send one on every timer tick, which gives you a clean periodic loop.
+A **pulse** is a tiny, non blocking message. The kernel can send one on every timer tick, which gives you a clean periodic loop.
 
 Create `controller.c`:
 
