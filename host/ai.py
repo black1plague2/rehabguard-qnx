@@ -9,7 +9,7 @@ Two jobs:
 
 Uses Gemini on Vertex AI when available (pip install google-genai;
 gcloud auth application-default login; GOOGLE_CLOUD_PROJECT set).
-Falls back to a deterministic local summary so the demo never depends on the network.
+Falls back to a deterministic local summary so nothing depends on the network.
 """
 import json
 import math
@@ -150,7 +150,7 @@ def propose_plan(last, events, unsafe=False):
         except (ValueError, KeyError, TypeError):
             pass
 
-    # Offline heuristic so the demo works without the network.
+    # Offline heuristic so it works without the network.
     if spasms:
         out = {"min": plan["min"], "max": round(plan["max"] - 0.08, 3), "period": plan["period"] + 1.0,
                "assist": round(min(1.0, plan["assist"] + 0.1), 2),

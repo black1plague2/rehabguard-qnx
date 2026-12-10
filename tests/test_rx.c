@@ -17,8 +17,8 @@ int main(void)
     /* a full, valid prescription */
     L = rg_limits_default();
     const char *ok =
-        "# Patient demo-01, right index MCP. Set by the therapist.\n"
-        "patient      = demo-01\n"
+        "# Patient patient_01, right index MCP. Set by the therapist.\n"
+        "patient      = patient_01\n"
         "rom_min_deg  = 5\n"
         "rom_max_deg  = 60\n"
         "torque_nm    = 0.4\n"

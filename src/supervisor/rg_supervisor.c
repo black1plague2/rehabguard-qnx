@@ -20,7 +20,7 @@
  *   -c uid       only this uid may send torque requests (default: any)
  *   -m uid       only this uid may send commands (default: any)
  *   -U uid       after set-up, drop root and run as this uid
- *   -T           test mode: allow fault injection (demos and tests only)
+ *   -T           test mode: allow fault injection (tests only)
  */
 #include <errno.h>
 #include <fcntl.h>

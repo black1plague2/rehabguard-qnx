@@ -4,7 +4,7 @@
 
 You will build three small programs:
 
-1. **A fake motor driver** that QNX shows as a file, `/dev/demo/motor`. You will `cat` it like any other file.
+1. **A fake motor driver** that QNX shows as a file, `/dev/sample/motor`. You will `cat` it like any other file.
 2. **A safety supervisor** that owns the motor. Nobody else may drive it.
 3. **A controller** that asks the supervisor for torque 1,000 times a second, and can crash without the motor running away.
 
@@ -68,7 +68,7 @@ int main(void)
     iof.read = io_read;
     iof.devctl = io_devctl;
     iofunc_attr_init(&attr, S_IFCHR | 0660, NULL, NULL);
-    if (resmgr_attach(dpp, NULL, "/dev/demo/motor", _FTYPE_ANY, 0, &cf, &iof, &attr) == -1) {
+    if (resmgr_attach(dpp, NULL, "/dev/sample/motor", _FTYPE_ANY, 0, &cf, &iof, &attr) == -1) {
         perror("resmgr_attach"); return 1;
     }
     dispatch_context_t *ctp = dispatch_context_alloc(dpp);
@@ -82,7 +82,7 @@ Build, copy, run, and read it:
 qcc -Vgcc_ntox86_64 -o motor motor.c
 scp motor root@<ip>:/tmp/ && ssh root@<ip>
 /tmp/motor &
-cat /dev/demo/motor          # torque=0.000 Nm
+cat /dev/sample/motor          # torque=0.000 Nm
 ```
 
 **What just happened:** `cat` called `open()` and `read()`. The kernel turned them into messages for your process, and `io_read` answered. No kernel module, no reboot. If `motor` crashes, the rest of the system keeps running.
@@ -111,8 +111,8 @@ typedef union  { uint16_t type; struct _pulse pulse; req_t req; } msg_t;
 
 int main(void)
 {
-    int motor = open("/dev/demo/motor", O_RDWR);
-    name_attach_t *att = name_attach(NULL, "demo_supervisor", 0);
+    int motor = open("/dev/sample/motor", O_RDWR);
+    name_attach_t *att = name_attach(NULL, "sample_supervisor", 0);
     if (motor < 0 || !att) { perror("setup"); return 1; }
 
     msg_t m;
@@ -164,7 +164,7 @@ int main(void)
     struct itimerspec its = { { 0, 1000000 }, { 0, 1000000 } };   /* every 1 ms */
     timer_settime(tid, 0, &its, NULL);
 
-    int sup = name_open("demo_supervisor", 0);
+    int sup = name_open("sample_supervisor", 0);
     req_t r = { MSG_TORQUE, 0, 0.0 };
     struct _pulse p;
     for (long i = 0;; i++) {
@@ -184,7 +184,7 @@ Run all three on the target:
 # asked 0.67, got 0.50   <- the supervisor clamped it
 ```
 
-In another shell: `cat /dev/demo/motor` shows the torque the supervisor really applied.
+In another shell: `cat /dev/sample/motor` shows the torque the supervisor really applied.
 
 ## Step 4: Make a crash safe (5 min)
 
@@ -193,7 +193,7 @@ Kill the controller: `slay controller`. The motor keeps its last torque, which i
 1. In `supervisor.c`, create a 1 ms timer pulse on `att->chid` (same three lines as in the controller).
 2. Remember the time of the last request. On each tick, if more than 5 ms have passed, call `devctl` with torque 0.
 
-Now `slay controller` and `cat /dev/demo/motor` shows `torque=0.000 Nm`. To bring the controller back automatically, run it under **SLM** (System Launch and Monitor); see `qnx/slm/rehabguard-slm.xml` in this repo.
+Now `slay controller` and `cat /dev/sample/motor` shows `torque=0.000 Nm`. To bring the controller back automatically, run it under **SLM** (System Launch and Monitor); a sample SLM file is in `qnx/slm/rehabguard-slm.xml` (planned, not yet checked on the target).
 
 ## What you learned
 

@@ -1,10 +1,12 @@
 # Build and run on QNX 8.0
 
+Status, 10 Dec: the safety code and dashboard run in a host simulation (`make sim`); the first build and run on QNX 8.0 is in progress. Nothing here has been compiled with `qcc` yet.
+
 | | |
 |---|---|
-| QNX version | QNX SDP 8.0 (free non-commercial licence, "QNX Everywhere") |
+| QNX version | QNX SDP 8.0 (free noncommercial licence, "QNX Everywhere") |
 | Target | QNX 8.0 x86_64 in QEMU (official quick start image). Other architectures are not tried. |
-| Toolchain | `qcc -Vgcc_ntox86_64` (GCC-based, from SDP 8.0) |
+| Toolchain | `qcc -Vgcc_ntox86_64` (based on GCC, from SDP 8.0) |
 | Host | Ubuntu 24.04 (native or WSL2 on Windows 11). Python 3.10+ for the dashboard. |
 
 ## 1. Get QNX SDP 8.0 (once)
@@ -28,7 +30,7 @@ mkqnximage --getip           # prints the target IP
 ```sh
 git clone <this repo> && cd rehabguard
 make                          # build/x86_64/rg-plant, rg-supervisor, rg-controller, rg-telemetry
-make test-host                # safety rules + closed-loop tests on the host (69 checks)
+make test-host                # safety rules + closed-loop tests on the host (131 C checks plus 11 Python tests; prints the C total)
 make test-qnx                 # same tests built for QNX; run build/x86_64/rg-tests and rg-dose-tests on the target
 ```
 
@@ -40,11 +42,11 @@ ssh root@<target-ip> cat /dev/rehab/joint0     # read the joint through the reso
 ssh root@<target-ip> slog2info -b supervisor   # the supervisor's safety log
 ```
 
-- `RG_TEST=1` turns on fault injection for the demo. Leave it out and the supervisor refuses it.
+- `RG_TEST=1` turns on fault injection for testing. Leave it out and the supervisor refuses it.
 - `RG_PEER` is the one remote address telemetry accepts. Without it, only connections from the target itself are allowed.
 - `deploy.sh` creates a random shared secret in `~/.config/rehabguard/token` (outside the repo) and copies it to the target. `host/bridge.py` reads the same file and sends it first; telemetry refuses clients without it.
 - The watchdog defaults to 20 ms in `deploy.sh` because QEMU is not real time. On real hardware use `RG_WATCHDOG_US=5000`.
-- `RG_SLM=0` skips SLM and uses the plain launcher, which restarts the controller with a shell loop.
+- The plain launcher is the default (`RG_SLM=0`): it restarts the controller with a shell loop. SLM is optional (`RG_SLM=1`) and unverified: its file has not been checked on the target.
 
 ### Check the isolation on the target
 
@@ -61,26 +63,26 @@ python3 host/bridge.py --target <target-ip>:7070 --ssh root@<target-ip>
 # open http://localhost:8080
 ```
 
-Optional Gemini (host only): `pip install google-genai`, `gcloud auth application-default login`, `export GOOGLE_CLOUD_PROJECT=<your project>`. Without it the dashboard uses a built-in offline summary.
+Optional Gemini (host only): `pip install google-genai`, `gcloud auth application-default login`, `export GOOGLE_CLOUD_PROJECT=<your project>`. Without it the dashboard uses a offline summary built in.
 
 ## No QNX yet? Host simulation
 
-The same safety and model code runs on a normal PC so you can try the dashboard. It is clearly labelled "HOST SIMULATION (not QNX)" and has no real-time behaviour.
+The same safety and model code runs on a normal PC so you can try the dashboard. It is clearly labelled "HOST SIMULATION (not QNX)" and has no real time behaviour.
 
 ```sh
-gcc -std=c99 -O2 -o build/host/hostsim tools/hostsim.c src/common/safety.c src/common/model.c -lm
+make sim                      # builds build/host/hostsim (hostsim.exe on Windows)
 python3 host/bridge.py --sim
 ```
 
-## Status of the QNX-specific files
+## Status of the QNX specific files
 
 | File | Status |
 |---|---|
-| `src/plant`, `src/supervisor`, `src/controller`, `src/telemetry` | written against the QNX 8.0 APIs and syntax-checked against stub headers; first build on SDP 8.0 pending |
+| `src/plant`, `src/supervisor`, `src/controller`, `src/telemetry` | written against the QNX 8.0 APIs and syntax checked against stub headers; first build on SDP 8.0 pending |
 | `qnx/start.sh` (plain launcher, `RG_SLM=0`) | the supported way to start; uses only `on`, `waitfor`, `slay` |
 | `qnx/slm/rehabguard-slm.xml` | element names to be checked against the SLM reference on the target |
 
 ## Prescription and evidence
-- `qnx/deploy.sh` copies `qnx/rx/demo-01.rx` (or `RG_RX=<file>`) to the target as `/data/rehabguard/etc/patient.rx`, owned by root. The supervisor reads it with `-f` before dropping privileges and refuses to start if any line is wrong.
+- `qnx/deploy.sh` copies `qnx/rx/patient_01.rx` (or `RG_RX=<file>`) to the target as `/data/rehabguard/etc/patient.rx`, owned by root. The supervisor reads it with `-f` before dropping privileges and refuses to start if any line is wrong.
 - The simulator reads the same file: `python host/bridge.py --sim` (or `--rx <file>`).
 - After deploying with `RG_TEST=1`: `sh qnx/evidence.sh root@<target-ip> > docs/evidence/run.txt` captures the raw proof used in the video.

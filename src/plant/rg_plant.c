@@ -5,7 +5,7 @@
  *   cat /dev/rehab/joint0            -> one human-readable sample line
  *   devctl(DCMD_RG_GET_SAMPLE)       -> binary rg_sample_t
  *   devctl(DCMD_RG_SET_TORQUE)       -> set motor torque (needs O_WRONLY/O_RDWR)
- *   devctl(DCMD_RG_INJECT)           -> fault injection for demos and tests
+ *   devctl(DCMD_RG_INJECT)           -> fault injection for tests
  *
  * A 1 kHz physics thread integrates the joint model. Like a real servo drive,
  * the plant has its own last-line torque timeout: if nobody refreshes the

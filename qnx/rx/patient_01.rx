@@ -1,7 +1,7 @@
 # RehabGuard prescription: the therapist's hard limits for one patient.
 # Read once by rg-supervisor at start-up (-f). At run time limits can only get stricter.
 # Degrees for angles, seconds for rest, minutes for the session.
-patient      = demo-01        # right index finger, MCP joint
+patient      = patient_01        # right index finger, MCP joint
 rom_min_deg  = 3
 rom_max_deg  = 70
 torque_nm    = 0.5

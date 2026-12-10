@@ -1,6 +1,6 @@
 /*
  * rg-rogue: a misbehaving program that tries to move the motor.
- * Used in the demo to show the QNX kernel, not RehabGuard's own code, refusing it.
+ * Used in testing to show the refusals: the drive file permissions (kernel) and the supervisor user id check.
  *
  *   on -u 1103 /data/rehabguard/bin/rg-rogue     (telemetry's user)
  *   on -u 1102 /data/rehabguard/bin/rg-rogue     (controller's user: torque gets through the gate,

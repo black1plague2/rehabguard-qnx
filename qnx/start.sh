@@ -7,10 +7,10 @@
 #   rg-telemetry  uid 1103 (may only send commands; cannot drive the motor)
 #
 # Settings (environment variables):
-#   RG_TEST=1            allow fault injection (demo and tests only; off by default)
+#   RG_TEST=1            allow fault injection (tests only; off by default)
 #   RG_WATCHDOG_US=5000  controller watchdog. On QEMU use 20000: an emulator is not real time.
 #   RG_PEER=10.0.2.2     the one remote address allowed to connect to telemetry (default: none)
-#   RG_SLM=0             skip SLM and use the plain launcher below
+#   RG_SLM=1             try SLM instead of the plain launcher (optional, not yet checked on the target; default 0)
 #   RG_CTRL_US=1000      controller period; raise it if the emulator cannot keep up
 D=/data/rehabguard
 SUP_UID=1101; CTL_UID=1102; TEL_UID=1103
@@ -23,7 +23,7 @@ KEY=""; [ -f $D/etc/token ] && KEY="-K $D/etc/token"   # dashboard shared secret
 
 slay -f rg-telemetry rg-controller rg-supervisor rg-plant 2>/dev/null
 
-if [ "${RG_SLM:-1}" = "1" ] && command -v slm >/dev/null 2>&1; then
+if [ "${RG_SLM:-0}" = "1" ] && command -v slm >/dev/null 2>&1; then
     echo "starting under SLM (watchdog ${WD} us${TEST:+, TEST MODE})"
     sed -e "s/@WD@/$WD/" -e "s/@TEST@/$TEST/" -e "s/@PEER@/$PEER/" -e "s|@KEY@|$KEY|" -e "s|@RX@|$RX|" \
         $D/etc/rehabguard-slm.xml > /tmp/rehabguard-slm.xml

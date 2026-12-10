@@ -424,10 +424,10 @@ def make_handler(hub, src, port):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", help="host:port of rg-telemetry (e.g. 127.0.0.1:7070 with QEMU port forward)")
-    ap.add_argument("--ssh", help="user@ip of the QNX target, used only to kill the controller in demos")
+    ap.add_argument("--ssh", help="user@ip of the QNX target, used only to kill the controller for testing")
     ap.add_argument("--sim", action="store_true", help="use the host simulator instead of a QNX target")
     ap.add_argument("--port", type=int, default=8080)
-    ap.add_argument("--rx", default=str(ROOT / "qnx" / "rx" / "demo-01.rx"), help="prescription file for the simulator")
+    ap.add_argument("--rx", default=str(ROOT / "qnx" / "rx" / "patient_01.rx"), help="prescription file for the simulator")
     ap.add_argument("--token-file", default=os.environ.get("RG_TOKEN_FILE", str(Path.home() / ".config" / "rehabguard" / "token")),
                     help="shared secret for rg-telemetry -K (qnx/deploy.sh creates it)")
     a = ap.parse_args()
@@ -436,7 +436,7 @@ def main():
     if a.sim:
         exe = ROOT / "build" / "host" / ("hostsim.exe" if os.name == "nt" else "hostsim")
         if not exe.exists():
-            sys.exit(f"build the simulator first: gcc -std=c99 -O2 -o {exe} tools/hostsim.c src/common/*.c -lm")
+            sys.exit(f"build the simulator first: run `make sim`")
         src = SimSource(hub, exe, a.rx if Path(a.rx).is_file() else None)
     elif a.target:
         host, port = a.target.rsplit(":", 1)
