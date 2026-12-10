@@ -28,19 +28,23 @@ const hist = [];        // {t, angle, torque, estop, min, max}
 const HIST_MS = 10000;
 
 /* ---------- live stream ---------- */
+function setSource(label) {   // the label comes from the bridge, and from the device's uname on a real target
+  const qnx = /QNX/i.test(label) && !/SIM|not QNX/i.test(label);
+  $("src").textContent = label;
+  $("src").className = "src " + (qnx ? "qnx" : "sim");
+  $("sup-hint").textContent = qnx ? "Runs on QNX. Checks every motor command" : "Checks every motor command";
+}
 function connect() {
   const es = new EventSource("/events");
   es.onmessage = (m) => {
     const { kind, data } = JSON.parse(m.data);
     if (kind === "hello") {
-      const sim = /SIM/i.test(data.source);
-      $("src").textContent = data.source;
-      $("src").className = "src " + (sim ? "sim" : "qnx");
-      $("sup-hint").textContent = sim ? "Checks every motor command" : "Runs on QNX. Checks every motor command";
+      setSource(data.source);
       aiRefused = 0; $("s-ai").textContent = "0";
       $("events").innerHTML = "";
       data.events.forEach(addEvent);
-    } else if (kind === "status") onStatus(data);
+    } else if (kind === "source") setSource(data.source);
+    else if (kind === "status") onStatus(data);
     else if (kind === "event") addEvent(data);
     else if (kind === "link" && !data.up) setState("down", "Target not reachable");
   };

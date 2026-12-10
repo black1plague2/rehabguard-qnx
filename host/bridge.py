@@ -137,7 +137,7 @@ class TargetSource:
         self.sock = None
         self.replies = queue.Queue()
         self.cmd_lock = threading.Lock()   # one command at a time, so replies cannot get mixed up
-        self.label = f"QNX 8.0 target {addr[0]}:{addr[1]}"
+        self.label = f"QNX target {addr[0]}:{addr[1]}"   # replaced by the device's own uname once telemetry arrives
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self):
@@ -171,6 +171,10 @@ class TargetSource:
         if "event" in obj:
             self.replies.put(obj)
         else:
+            name = obj.get("os")
+            if name and not self.label.startswith(name + " target"):
+                self.label = f"{name} target {self.addr[0]}:{self.addr[1]}"
+                self.hub.publish("source", {"source": self.label})
             obj["source"] = "qnx"
             self.hub.on_status(obj)
 
