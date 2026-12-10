@@ -39,7 +39,7 @@ make test-qnx                 # same tests built for QNX; run build/x86_64/rg-te
 ```sh
 RG_TEST=1 RG_PEER=<host-ip-as-seen-by-target> qnx/deploy.sh <target-ip>
 ssh root@<target-ip> cat /dev/rehab/joint0     # read the joint through the resource manager
-ssh root@<target-ip> slog2info -b supervisor   # the supervisor's safety log
+ssh root@<target-ip> slog2info -b rehabguard   # the supervisor's safety log
 ```
 
 - `RG_TEST=1` turns on fault injection for testing. Leave it out and the supervisor refuses it.
