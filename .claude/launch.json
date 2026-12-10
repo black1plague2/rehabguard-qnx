@@ -1,6 +1,0 @@
-{
-  "version": "0.0.1",
-  "configurations": [
-    { "name": "rehabguard-sim", "runtimeExecutable": "python", "runtimeArgs": ["host/bridge.py", "--sim", "--port", "8080"], "port": 8080 }
-  ]
-}
