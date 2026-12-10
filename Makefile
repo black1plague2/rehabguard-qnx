@@ -2,7 +2,7 @@
 #   make                      -> QNX 8.0 x86_64 binaries (QEMU), needs `source ~/qnx800/qnxsdp-env.sh`
 #   make test-host            -> unit tests on the build host with gcc/clang
 #   make sim                  -> host simulation binary build/host/hostsim (for host/bridge.py --sim)
-#   make test-qnx            -> unit tests built for QNX (run them on the target)
+#   make test-qnx             -> unit tests built for QNX (run them on the target)
 
 ARCH    ?= x86_64
 CC      := qcc
