@@ -37,7 +37,7 @@ On WSL, the `dnsmasq` line inside `net.sh` fails (it names `lo0`, and WSL's own 
 ## 3. Build and test
 
 ```sh
-git clone <this repo> && cd rehabguard
+git clone https://github.com/black1plague2/rehabguard-qnx && cd rehabguard-qnx
 make                          # build/x86_64/rg-plant, rg-supervisor, rg-controller, rg-telemetry
 make test-host                # safety rules + closed loop tests on the host (131 C checks plus 13 Python tests; prints the C total)
 make test-qnx                 # same tests built for QNX; copy build/x86_64/rg-*tests to the target and run them
@@ -72,7 +72,7 @@ python3 host/bridge.py --target <target-ip>:7070 --ssh root@<target-ip>
 # open http://localhost:8080
 ```
 
-Optional Gemini (host only): `pip install google-genai`, `gcloud auth application-default login`, `export GOOGLE_CLOUD_PROJECT=<your project>`. Without it the dashboard uses a offline summary built in.
+Optional Gemini (host only): `pip install google-genai`, `gcloud auth application-default login`, `export GOOGLE_CLOUD_PROJECT=<your project>`. Without it the dashboard uses an offline summary built in.
 
 ## No QNX yet? Host simulation
 
@@ -93,5 +93,5 @@ python3 host/bridge.py --sim
 
 ## Prescription and evidence
 - `qnx/deploy.sh` copies `qnx/rx/patient_01.rx` (or `RG_RX=<file>`) to the target as `/data/rehabguard/etc/patient.rx`, owned by root. The supervisor reads it with `-f` before dropping privileges and refuses to start if any line is wrong.
-- The simulator reads the same file: `python host/bridge.py --sim` (or `--rx <file>`).
+- The simulator reads the same file: `python3 host/bridge.py --sim` (or `--rx <file>`).
 - After deploying with `RG_TEST=1`: `sh qnx/evidence.sh root@<target-ip> > docs/evidence/run.txt` captures the raw proof used in the video.

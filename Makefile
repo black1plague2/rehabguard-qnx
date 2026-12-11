@@ -1,3 +1,4 @@
+PYTHON ?= $(shell command -v python3 2>/dev/null || echo python)
 # RehabGuard build.
 #   make                      -> QNX 8.0 x86_64 binaries (QEMU), needs `source ~/qnx800/qnxsdp-env.sh`
 #   make test-host            -> unit tests on the build host with gcc/clang
@@ -55,7 +56,7 @@ test-host:
 	  total=$$((total + n)); \
 	done; \
 	echo "C checks passed in total: $$total"
-	python -m unittest tests/test_ai.py tests/test_bridge.py
+	$(PYTHON) -m unittest tests/test_ai.py tests/test_bridge.py
 
 sim:
 	mkdir -p build/host

@@ -1,5 +1,7 @@
 # Codelab: put a safety gate between your code and a motor, with QNX message passing
 
+**Status:** written against QNX 8.0; not every step has been run on the target yet.
+
 **Time:** about 45 minutes · **Level:** you know C, you are new to QNX · **Target:** QNX 8.0 in QEMU (x86_64)
 
 You will build three small programs:
@@ -8,7 +10,7 @@ You will build three small programs:
 2. **A safety supervisor** that owns the motor. Nobody else may drive it.
 3. **A controller** that asks the supervisor for torque 1,000 times a second, and can crash without the motor running away.
 
-By the end you will have used the three ideas that make QNX different from a general purpose OS: **resource managers**, **synchronous message passing** and **pulses**.
+By the end you will have used three core QNX ideas: **resource managers**, **synchronous message passing** and **pulses**.
 
 > This codelab is a cut down version of [RehabGuard](../README.md). The full code is in `src/`.
 
@@ -85,7 +87,7 @@ scp motor root@<ip>:/tmp/ && ssh root@<ip>
 cat /dev/sample/motor          # torque=0.000 Nm
 ```
 
-**What just happened:** `cat` called `open()` and `read()`. The kernel turned them into messages for your process, and `io_read` answered. No kernel module, no reboot. If `motor` crashes, the rest of the system keeps running.
+**What just happened:** `cat` called `open()` and `read()`. The kernel turned them into messages for your process, and `io_read` answered. If `motor` crashes, the rest of the system keeps running.
 
 ## Step 2: A supervisor that owns the motor (15 min)
 

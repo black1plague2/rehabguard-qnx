@@ -6,7 +6,7 @@ After a stroke, many people lose the use of their hand. Robotic finger exoskelet
 
 RehabGuard sits between the exercise software and the motor. It checks every single motor command (designed for 1,000 a second; the emulator in our video runs slower) against limits the therapist set for that patient. The motor starts switched off and only moves after the therapist starts the session. If something goes wrong (a spasm, a crash, a broken sensor, a bad AI suggestion) the motor goes limp in a fraction of a second and stays off until the therapist says it is safe. After a spasm the patient gets a rest, and the exercise range shrinks a little.
 
-An AI assistant (Gemini) helps the therapist: it writes a plain English session report, suggests how to adjust the next exercise, and turns a quick note ("she's tired today, go easier") into new safety limits. But it can only *suggest*, and it can only ever make the exercise gentler. The QNX safety supervisor decides.
+An AI assistant (Gemini) helps the therapist: it writes a plain English session report, suggests how to adjust the next exercise, and turns a quick note ("she's tired today, go easier") into new safety limits. But it can only *suggest*. Every plan it proposes must fit inside the therapist's limits, and it can only ever make those limits stricter, never looser. The QNX safety supervisor decides.
 
 > Category: **Robotics & Medical**. Built for QNX 8.0 (x86_64, in QEMU). Status, 11 Dec: built with `qcc` for QNX 8.0 and run on the QEMU target; the raw output is in [docs/evidence](docs/evidence/) (131 C checks pass on QNX, rogue program refused, killed processes restart with the motor off).
 
@@ -46,12 +46,12 @@ flowchart LR
 | Device is switched on | motor stays off until the therapist starts the session |
 | Finger goes past its range, moves too fast, or the patient spasms for 20 ms | motor off, latched until the therapist restarts |
 | Patient spasms | 10 s rest before a restart is allowed, and the range shrinks a little |
-| 3 spasms, or 20 minutes of exercise | session over |
+| 3 spasms, or 20 minutes after the session first starts | session over |
 | Force changes too suddenly | ramped smoothly |
-| Exercise software crashes or freezes | motor off within one watchdog period (5 ms by design, 20 ms on the emulator), and the software is restarted |
+| Exercise software crashes or freezes | motor off within one watchdog period (5 ms by design, 20 ms on the emulator); if it crashed, the start script restarts it |
 | Encoder stops working or its data gets old | motor off |
 | AI suggests an exercise outside the limits, or tries to loosen a limit | rejected (at run time limits can only get stricter) |
-| Another program on the robot tries to drive the motor (`tools/rg_rogue.c`) | refused twice: QNX will not let it open the drive, and the supervisor refuses its user id |
+| Another program on the robot tries to drive the motor (`tools/rg_rogue.c`) | refused twice: QNX will not let it open the drive for writing, and the supervisor refuses its user id |
 | Therapist presses restart while the hand is still moving or spasming | restart refused |
 
 Full hazard table with code and test links: [docs/HAZARDS.md](docs/HAZARDS.md).
