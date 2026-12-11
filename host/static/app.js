@@ -76,7 +76,7 @@ function onStatus(s) {
   $("r-pat").textContent = z(s.patient).toFixed(2) + " Nm";
   $("r-tq").textContent = z(s.torque).toFixed(2) + " Nm";
   $("gauge-desc").textContent = `Finger at ${(s.angle * DEG).toFixed(0)}°, exercise range ${(s.plan.min * DEG).toFixed(0)}–${(s.plan.max * DEG).toFixed(0)}°, motor ${s.estop ? "off" : "on"}.`;
-  $("s-req").textContent = s.requests.toLocaleString();
+  $("s-req").textContent = s.requests.toLocaleString("en-US");
   $("s-dose").textContent = D.max_spasms != null ? `${D.spasms} / ${D.max_spasms}` : "–";
   $("s-time").textContent = D.session_max_s != null ? `${mmss(D.session_s)} / ${mmss(D.session_max_s)}` : "–";
   $("b-reset").textContent = s.estop_reason === "boot" ? "Start session" : "Resume";
@@ -90,9 +90,9 @@ function onStatus(s) {
   const derated = L.rx_rom_max != null && L.rx_rom_max - L.rom_max > 0.001;
   const rows = [
     ["Range", `${dg(L.rom_min)}° to ${dg(L.rom_max)}°` + (derated ? ` (prescribed ${dg(L.rx_rom_max)}°, lowered after a spasm)` : "")],
-    ["Max torque", `${L.torque} Nm`],
+    ["Max torque", `${+L.torque.toFixed(2)} Nm`],
     ["Max speed", `${dg(L.vel)}°/s`],
-    ["Spasm trips at", `${L.spasm} Nm`],
+    ["Spasm trips at", `${+L.spasm.toFixed(2)} Nm`],
     ["Current plan", `${dg(s.plan.min)}° to ${dg(s.plan.max)}°, ${s.plan.period} s per rep, assist ${Math.round(s.plan.assist * 100)}%`],
   ];
   const lhtml = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");

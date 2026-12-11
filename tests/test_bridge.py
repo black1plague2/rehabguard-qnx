@@ -48,5 +48,29 @@ class SourceLabel(unittest.TestCase):
         self.assertEqual(hub.sent, [])
 
 
+class SupervisorDown(unittest.TestCase):
+    """Killing the supervisor must never be logged as the therapist resuming the exercise."""
+
+    def texts(self, hub):
+        return [e["text"] for e in hub.events]
+
+    def test_down_and_back_is_not_a_resume(self):
+        hub = bridge.Hub()
+        hub.on_status({"t": 1, "estop": 1, "estop_reason": "spasm", "plan": {"gen": 1}})
+        hub.on_status({"supervisor": "down"})
+        hub.on_status({"t": 2, "estop": 1, "estop_reason": "boot", "plan": {"gen": 1}})
+        texts = self.texts(hub)
+        self.assertNotIn("Therapist resumed the exercise", texts)
+        self.assertNotIn("New exercise plan active", texts)
+        self.assertTrue(any("supervisor stopped" in t for t in texts), texts)
+        self.assertTrue(any("supervisor is back" in t for t in texts), texts)
+
+    def test_real_resume_still_logged(self):
+        hub = bridge.Hub()
+        hub.on_status({"t": 1, "estop": 1, "estop_reason": "spasm", "plan": {"gen": 1}})
+        hub.on_status({"t": 2, "estop": 0, "estop_reason": "none", "plan": {"gen": 1}})
+        self.assertIn("Therapist resumed the exercise", self.texts(hub))
+
+
 if __name__ == "__main__":
     unittest.main()

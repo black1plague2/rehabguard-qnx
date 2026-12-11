@@ -101,6 +101,16 @@ class Hub:
             if len(self.samples) > 36000:
                 self.samples = self.samples[-36000:]
         prev = self._prev
+        down, was_down = st.get("supervisor") == "down", prev is not None and prev.get("supervisor") == "down"
+        if down or was_down:
+            # A dead supervisor reports no motor state; do not read its absence as a resume.
+            if down and not was_down:
+                self.event("estop", "Safety supervisor stopped. The drive holds the motor off on its own", st)
+            elif was_down and not down:
+                self.event("resume", "Safety supervisor is back. Motor off until the therapist resumes", st)
+            self._prev = st
+            self.publish("status", st)
+            return
         if prev is not None:
             if st.get("estop") and not prev.get("estop"):
                 self.event("estop", "Motor stopped: " + REASON_TEXT.get(st.get("estop_reason"), str(st.get("estop_reason"))), st)
