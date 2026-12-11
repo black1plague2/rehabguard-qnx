@@ -1,6 +1,6 @@
 # Build and run on QNX 8.0
 
-Status, 10 Dec: the safety code and dashboard run in a host simulation (`make sim`); the first build and run on QNX 8.0 is in progress. Nothing here has been compiled with `qcc` yet.
+Status, 11 Dec: every step below has been run on QNX 8.0 (SDP 8.0, qcc 12.2.0, QEMU x86_64). Raw output: [docs/evidence](evidence/).
 
 | | |
 |---|---|
@@ -18,12 +18,21 @@ Status, 10 Dec: the safety code and dashboard run in a host simulation (`make si
 
 ## 2. Start the QEMU target
 
+A small 1 GB image with your ssh key for root (the quick start image asks for 4 GB of RAM):
+
 ```sh
-sudo apt install -y qemu-system-x86 bridge-utils net-tools
-cd ~/qnx800/images/qemu && ./unpack_qemu_image.sh && cd qemu
-mkqnximage --run=-h          # headless
-mkqnximage --getip           # prints the target IP
+sudo apt install -y qemu-system-x86 bridge-utils net-tools dnsmasq-base
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519      # skip if you have a key
+mkdir -p ~/rg-vm && cd ~/rg-vm
+mkqnximage --type=qemu --arch=x86_64 --ram=1G --hostname=rehabguard --ssh-ident=$HOME/.ssh/id_ed25519.pub
+# once per WSL start: the bridge QEMU uses, and DHCP on it
+sudo ~/qnx800/host/common/mkqnximage/qemu/net.sh /usr/lib/qemu/qemu-bridge-helper /etc/qemu/bridge.conf nat
+sudo dnsmasq --interface=br0 --bind-interfaces --except-interface=lo --port=0 --dhcp-range=172.31.1.2,172.31.1.254
+setsid -f mkqnximage --run=-h > /tmp/qemu.log 2>&1 < /dev/null   # headless, keeps running
+mkqnximage --getip           # prints the target IP (172.31.1.x); the host is 172.31.1.1
 ```
+
+On WSL, the `dnsmasq` line inside `net.sh` fails (it names `lo0`, and WSL's own DNS holds port 53), so the line above starts DHCP only.
 
 ## 3. Build and test
 
@@ -31,7 +40,7 @@ mkqnximage --getip           # prints the target IP
 git clone <this repo> && cd rehabguard
 make                          # build/x86_64/rg-plant, rg-supervisor, rg-controller, rg-telemetry
 make test-host                # safety rules + closed loop tests on the host (131 C checks plus 11 Python tests; prints the C total)
-make test-qnx                 # same tests built for QNX; run build/x86_64/rg-tests and rg-dose-tests on the target
+make test-qnx                 # same tests built for QNX; copy build/x86_64/rg-*tests to the target and run them
 ```
 
 ## 4. Deploy and run
@@ -78,8 +87,8 @@ python3 host/bridge.py --sim
 
 | File | Status |
 |---|---|
-| `src/plant`, `src/supervisor`, `src/controller`, `src/telemetry` | written against the QNX 8.0 APIs and syntax checked against stub headers; first build on SDP 8.0 pending |
-| `qnx/start.sh` (plain launcher, `RG_SLM=0`) | the supported way to start; uses only `on`, `waitfor`, `slay` |
+| `src/plant`, `src/supervisor`, `src/controller`, `src/telemetry` | built with `qcc -Vgcc_ntox86_64` (no warnings) and run on the QEMU target, 11 Dec |
+| `qnx/start.sh` (plain launcher, `RG_SLM=0`) | the supported way to start, run on the target; uses only `on`, `waitfor`, `slay`; `start.sh stop` stops it |
 | `qnx/slm/rehabguard-slm.xml` | element names to be checked against the SLM reference on the target |
 
 ## Prescription and evidence

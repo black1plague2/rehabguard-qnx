@@ -1,0 +1,12 @@
+RehabGuard C checks on the target, 2026-12-11 07:54 UTC
+
+$ /tmp/rg-tests
+closed loop: rms tracking error 0.026 rad, estops 0
+spasm: torque cut after 52 ms (first rule to fire: spasm)
+27 passed, 0 failed
+
+$ /tmp/rg-dose-tests
+42 passed, 0 failed
+
+$ /tmp/rg-rx-tests
+62 passed, 0 failed

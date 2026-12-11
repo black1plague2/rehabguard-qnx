@@ -30,6 +30,23 @@ echo "as an unknown user (4242):"
 run on -u 4242 $D/bin/rg-rogue
 
 echo; echo "== 5. Kill the exercise software =="
+echo "(the therapist starts the exercise first, through telemetry with the shared secret, so the motor is on)"
+python3 - "${T#*@}" "${RG_TOKEN_FILE:-$HOME/.config/rehabguard/token}" <<'PY'
+import json, socket, sys, time
+tok = open(sys.argv[2]).read().strip()
+line = lambda o: (json.dumps(o, separators=(",", ":")) + chr(10)).encode()   # telemetry wants compact JSON
+s = socket.create_connection((sys.argv[1], 7070), timeout=5)
+s.sendall(line({"auth": tok})); time.sleep(0.5)
+s.sendall(line({"cmd": "reset"})); time.sleep(1.0)
+s.settimeout(1.0)
+try:
+    got = s.recv(4096).decode(errors="replace")
+    print("telemetry replied:", [l for l in got.splitlines() if '"reset"' in l or "event" in l][:2])
+except OSError:
+    print("telemetry sent no reply")
+s.close()
+PY
+sleep 2
 run slay -f rg-controller
 sleep 3
 run "pidin -F '%a %N' | grep rg-controller"
@@ -44,4 +61,4 @@ echo; echo "== 7. Supervisor log (slog2) =="
 run "slog2info -b rehabguard | tail -40"
 
 echo; echo "== 8. Supervisor decisions =="
-run "slog2info -b rehabguard | grep -E 'MOTOR OFF|REFUSED|ACCEPTED|ready' | tail -12"
+run "slog2info -b rehabguard | grep -E 'MOTOR OFF|REFUSED|ACCEPTED|ready|start/reset' | tail -12"

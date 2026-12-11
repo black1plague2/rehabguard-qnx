@@ -8,7 +8,7 @@ RehabGuard sits between the exercise software and the motor. It checks every sin
 
 An AI assistant (Gemini) helps the therapist: it writes a plain English session report, suggests how to adjust the next exercise, and turns a quick note ("she's tired today, go easier") into new safety limits. But it can only *suggest*, and it can only ever make the exercise gentler. The QNX safety supervisor decides.
 
-> Category: **Robotics & Medical**. Built for QNX 8.0 (x86_64, in QEMU). Status, 10 Dec: the safety code and dashboard run in a host simulation; the first build and run on QNX 8.0 is in progress.
+> Category: **Robotics & Medical**. Built for QNX 8.0 (x86_64, in QEMU). Status, 11 Dec: built with `qcc` for QNX 8.0 and run on the QEMU target; the raw output is in [docs/evidence](docs/evidence/) (131 C checks pass on QNX, rogue program refused, killed processes restart with the motor off).
 
 ## How it works
 

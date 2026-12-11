@@ -1,0 +1,108 @@
+RehabGuard on-target evidence, captured 2026-12-11 07:55 UTC
+
+== 1. This is QNX 8.0 ==
+
+$ uname -a
+QNX rehabguard 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+
+== 2. Four processes, three users, fixed priorities ==
+pid tid name priority user
+
+$ pidin -F '%a %b %N %p %U' | grep -E 'rg-|name' 
+     pid tid name               prio        uid
+ 3883030   1 rg-plant            50r          0
+ 3883030   2 rg-plant            63f          0
+ 3899416   1 rg-supervisor       50f       1101
+ 3915802   1 rg-controller       50f       1102
+ 3915803   1 rg-telemetry        10r       1103
+
+== 3. The motor drive belongs to the supervisor's user ==
+
+$ ls -l /dev/rehab/joint0
+crw-r--r--  1 1101 root 0,   1 2026-12-11 07:55 /dev/rehab/joint0
+
+$ ls -l /data/rehabguard/etc/patient.rx
+-rw-r--r--  1 root root 453 2026-12-11 07:55 /data/rehabguard/etc/patient.rx
+
+$ cat /data/rehabguard/etc/patient.rx
+# RehabGuard prescription: the therapist's hard limits for one patient.
+# Read once by rg-supervisor at start-up (-f). At run time limits can only get stricter.
+# Degrees for angles, seconds for rest, minutes for the session.
+patient      = patient_01        # right index finger, MCP joint
+rom_min_deg  = 3
+rom_max_deg  = 70
+torque_nm    = 0.5
+vel_deg_s    = 150
+spasm_nm     = 0.3
+rest_s       = 10
+derate_deg   = 5
+max_spasms   = 3
+session_min  = 20
+
+== 4. A rogue program is refused by QNX ==
+as the dashboard's user (1103):
+
+$ on -u 1103 /data/rehabguard/bin/rg-rogue
+rg-rogue: a program with no right to move the motor (user 1103)
+1. write to the motor drive directly          REFUSED by QNX (Permission denied)
+2. ask the supervisor for 5 Nm                REFUSED by the supervisor (Operation not permitted)
+Result: 2 of 2 attempts refused. The motor did not move.
+as an unknown user (4242):
+
+$ on -u 4242 /data/rehabguard/bin/rg-rogue
+rg-rogue: a program with no right to move the motor (user 4242)
+1. write to the motor drive directly          REFUSED by QNX (Permission denied)
+2. ask the supervisor for 5 Nm                REFUSED by the supervisor (Operation not permitted)
+Result: 2 of 2 attempts refused. The motor did not move.
+
+== 5. Kill the exercise software ==
+(the therapist starts the exercise first, through telemetry with the shared secret, so the motor is on)
+telemetry replied: []
+
+$ slay -f rg-controller
+
+$ pidin -F '%a %N' | grep rg-controller
+ 4308994 rg-controller     
+
+$ slog2info -b rehabguard | grep 'MOTOR OFF' | tail -1
+Dec 11 07:55:24.551             rehabguard.3899416           supervisor      0  MOTOR OFF exercise software went silent
+
+== 6. Kill the safety supervisor itself ==
+
+$ slay -f rg-supervisor
+
+$ pidin -F '%a %N' | grep rg-supervisor
+ 4464658 rg-supervisor     
+
+== 7. Supervisor log (slog2) ==
+
+$ slog2info -b rehabguard | tail -40
+Dec 11 07:53:33.469              rehabguard.790552           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:53:37.263             rehabguard.1232920           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:54:23.519             rehabguard.1986584           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:54:30.084             rehabguard.1986584           supervisor      0  REFUSED  message from pid 2428949: torque from a non-controller uid
+Dec 11 07:54:30.215             rehabguard.1986584           supervisor      0  REFUSED  message from pid 2469909: torque from a non-controller uid
+Dec 11 07:54:36.788             rehabguard.2699282           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:54:40.828             rehabguard.3317784           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:55:15.460             rehabguard.3899416           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:55:20.628             rehabguard.3899416           supervisor      0  REFUSED  message from pid 4194325: torque from a non-controller uid
+Dec 11 07:55:20.767             rehabguard.3899416           supervisor      0  REFUSED  message from pid 4235285: torque from a non-controller uid
+Dec 11 07:55:21.337             rehabguard.3899416           supervisor      0  start/reset accepted
+Dec 11 07:55:24.551             rehabguard.3899416           supervisor      0  MOTOR OFF exercise software went silent
+Dec 11 07:55:29.105             rehabguard.4464658           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+
+== 8. Supervisor decisions ==
+
+$ slog2info -b rehabguard | grep -E 'MOTOR OFF|REFUSED|ACCEPTED|ready|start/reset' | tail -12
+Dec 11 07:53:37.263             rehabguard.1232920           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:54:23.519             rehabguard.1986584           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:54:30.084             rehabguard.1986584           supervisor      0  REFUSED  message from pid 2428949: torque from a non-controller uid
+Dec 11 07:54:30.215             rehabguard.1986584           supervisor      0  REFUSED  message from pid 2469909: torque from a non-controller uid
+Dec 11 07:54:36.788             rehabguard.2699282           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:54:40.828             rehabguard.3317784           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:55:15.460             rehabguard.3899416           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
+Dec 11 07:55:20.628             rehabguard.3899416           supervisor      0  REFUSED  message from pid 4194325: torque from a non-controller uid
+Dec 11 07:55:20.767             rehabguard.3899416           supervisor      0  REFUSED  message from pid 4235285: torque from a non-controller uid
+Dec 11 07:55:21.337             rehabguard.3899416           supervisor      0  start/reset accepted
+Dec 11 07:55:24.551             rehabguard.3899416           supervisor      0  MOTOR OFF exercise software went silent
+Dec 11 07:55:29.105             rehabguard.4464658           supervisor*     0  ready: uid 1101, tick 1000 us, watchdog 20000 us, stale 20000 us, controller uid 1102, command uid 1103, TEST MODE
