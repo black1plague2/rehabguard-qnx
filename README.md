@@ -83,7 +83,7 @@ make sim                            # builds build/host/hostsim (hostsim.exe on 
 python3 host/bridge.py --sim        # open http://localhost:8080
 ```
 
-Tests: `make test-host` runs 131 C checks across three test programs (the command prints the total) and 11 Python tests, including a 20 second closed loop exercise with zero false stops, a spasm that is stopped within 60 ms of onset, and the rest, range and session rules.
+Tests: `make test-host` runs 131 C checks across three test programs (the command prints the total) and 13 Python tests, including a 20 second closed loop exercise with zero false stops, a spasm that is stopped within 60 ms of onset, and the rest, range and session rules.
 
 ## What this is not
 
