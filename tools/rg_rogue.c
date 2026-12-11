@@ -18,7 +18,7 @@
 #include <unistd.h>
 #include <sys/dispatch.h>
 #include <sys/neutrino.h>
-#include "rg_proto.h"
+#include "../src/common/rg_proto.h"
 
 int main(void)
 {

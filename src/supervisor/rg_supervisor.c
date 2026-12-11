@@ -53,7 +53,7 @@ typedef union {
     rg_set_plan_req_t   plan;
     rg_set_limits_req_t limits;
     rg_inject_req_t     inject;
-} msg_t;
+} rg_msg_t;
 
 static int               joint_fd = -1;
 static rg_limits_t       rx;          /* the prescription, fixed at start-up */
@@ -246,11 +246,11 @@ static void refit_plan(void)
     }
 }
 
-static void on_command(int rcvid, const msg_t *msg, const struct _msg_info *info)
+static void on_command(int rcvid, const rg_msg_t *msg, const struct _msg_info *info)
 {
     switch (msg->hdr.type) {
     case RG_MSG_SET_PLAN: {
-        if (info->msglen < sizeof msg->plan) { reject(rcvid, EBADMSG, "short plan", info); return; }
+        if (info->msglen < (ssize_t)sizeof msg->plan) { reject(rcvid, EBADMSG, "short plan", info); return; }
         rg_set_plan_rep_t rep = { 0, 0 };
         rg_limits_t eff = rg_limits_effective(&safety, &limits);
         if (rg_plan_valid(&msg->plan.plan, &eff) == 0) {
@@ -268,7 +268,7 @@ static void on_command(int rcvid, const msg_t *msg, const struct _msg_info *info
         return;
     }
     case RG_MSG_SET_LIMITS: {
-        if (info->msglen < sizeof msg->limits) { reject(rcvid, EBADMSG, "short limits", info); return; }
+        if (info->msglen < (ssize_t)sizeof msg->limits) { reject(rcvid, EBADMSG, "short limits", info); return; }
         rg_set_plan_rep_t rep = { 0, 0 };
         rg_limits_t nl = limits;
         nl.rom_max_rad = msg->limits.rom_max_rad;
@@ -312,7 +312,7 @@ static void on_command(int rcvid, const msg_t *msg, const struct _msg_info *info
     }
     case RG_MSG_INJECT: {
         if (!test_mode) { reject(rcvid, EPERM, "fault injection outside test mode", info); return; }
-        if (info->msglen < sizeof msg->inject) { reject(rcvid, EBADMSG, "short inject", info); return; }
+        if (info->msglen < (ssize_t)sizeof msg->inject) { reject(rcvid, EBADMSG, "short inject", info); return; }
         rg_inject_req_t r = msg->inject;
         int rc = drive(DCMD_RG_INJECT, &r, sizeof r);
         log_event("TEST fault injected: %s", r.kind == RG_INJECT_SPASM ? "spasm" :
@@ -414,7 +414,7 @@ int main(int argc, char **argv)
               (int)getuid(), tick_us, rx.watchdog_us, rx.stale_us, ctrl_uid, cmd_uid, test_mode ? ", TEST MODE" : "");
     fprintf(stderr, "rg-supervisor: ready (name %s)%s\n", RG_SUPERVISOR_NAME, test_mode ? " TEST MODE" : "");
 
-    msg_t msg;
+    rg_msg_t msg;
     struct _msg_info info;
     for (;;) {
         int rcvid = MsgReceive(att->chid, &msg, sizeof msg, &info);
@@ -441,14 +441,14 @@ int main(int argc, char **argv)
             continue;
         }
 
-        if (info.msglen < sizeof(uint16_t)) { reject(rcvid, EBADMSG, "empty message", &info); continue; }
+        if (info.msglen < (ssize_t)sizeof(uint16_t)) { reject(rcvid, EBADMSG, "empty message", &info); continue; }
         if (msg.type == _IO_CONNECT) { MsgReply(rcvid, EOK, NULL, 0); continue; }
         if (msg.type > _IO_BASE && msg.type <= _IO_MAX) { MsgError(rcvid, ENOSYS); continue; }
-        if (info.msglen < sizeof(rg_hdr_t)) { reject(rcvid, EBADMSG, "short header", &info); continue; }
+        if (info.msglen < (ssize_t)sizeof(rg_hdr_t)) { reject(rcvid, EBADMSG, "short header", &info); continue; }
 
         switch (msg.hdr.type) {
         case RG_MSG_TORQUE_REQ:
-            if (info.msglen < sizeof msg.torque) { reject(rcvid, EBADMSG, "short torque", &info); break; }
+            if (info.msglen < (ssize_t)sizeof msg.torque) { reject(rcvid, EBADMSG, "short torque", &info); break; }
             on_torque(rcvid, &msg.torque, &info);
             break;
         case RG_MSG_GET_STATUS:                 /* read-only: anyone may ask */

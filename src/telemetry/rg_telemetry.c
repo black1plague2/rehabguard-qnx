@@ -235,7 +235,7 @@ int main(int argc, char **argv)
     int port = 7070, prio = 10, opt;
     struct utsname un;
     if (uname(&un) == 0) {
-        snprintf(os_name, sizeof os_name, "%s %s %s", un.sysname, un.release, un.machine);
+        snprintf(os_name, sizeof os_name, "%.32s %.32s %.24s", un.sysname, un.release, un.machine);
         for (char *c = os_name; *c; c++) if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) *c = ' ';
     }
     long run_uid = -1;
